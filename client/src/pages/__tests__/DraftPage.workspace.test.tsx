@@ -519,6 +519,11 @@ describe("DraftPage local deckbuilding wiring", () => {
   });
 
   it("places_a_local_auto_pick_with_the_active_sort_resolver", async () => {
+    const defaults = createDefaultDraftWorkspacePreferences();
+    localStorage.setItem(DRAFT_WORKSPACE_PREFERENCES_KEY, JSON.stringify({
+      ...defaults,
+      deck: { ...defaults.deck, sort: "cmc", order: "none" },
+    }));
     const candidate = { ...card("three-drop"), cmc: 3, type_line: "Creature" };
     wasm.start_quick_draft.mockReturnValue(started({ current_pack: [candidate] }));
     await act(async () => {
@@ -575,7 +580,7 @@ describe("DraftPage local deckbuilding wiring", () => {
 
     expect(arrivingPreferences).toHaveBeenCalledTimes(1);
     expect(arrivingPreferences).toHaveBeenCalledWith({
-      sort: "rarity", columnCount: 4, rows: "one", showHeaders: true,
+      sort: "rarity", order: "cmc", columnCount: 4, rows: "one", showHeaders: true,
     });
   });
 

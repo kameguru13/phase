@@ -342,6 +342,12 @@ export function local_fifo_suggest_lands(owner: number, spells_json: string): an
 export function local_fifo_view(owner: number): any;
 
 /**
+ * Return a limited-pool listing's instance ids in the requested engine order.
+ * Stateless — usable by P2P guests without a draft session.
+ */
+export function order_pool_listing(listing_json: string, key_json: string): any;
+
+/**
  * The complete engine-owned filter option lists for a pool, computed from
  * the instances alone (review round 5): the stateless path a display uses
  * when its delivered view predates the option fields, so legacy controls
@@ -574,6 +580,7 @@ export interface InitOutput {
     readonly local_fifo_suggest_deck: (a: number) => [number, number, number];
     readonly local_fifo_suggest_lands: (a: number, b: number, c: number) => [number, number, number];
     readonly local_fifo_view: (a: number) => [number, number, number];
+    readonly order_pool_listing: (a: number, b: number, c: number, d: number) => [number, number, number];
     readonly pool_filter_options: (a: number, b: number) => [number, number, number];
     readonly resolve_shared_stack_bot_turns: () => [number, number, number];
     readonly set_draft_pick_enhancements: (a: number) => void;

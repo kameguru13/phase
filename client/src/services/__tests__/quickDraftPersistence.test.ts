@@ -182,7 +182,7 @@ describe("quick draft persistence coordinator", () => {
         kind: kinds[index], total: 1, cards: [{ card, count: 1, instance_ids: [card.instance_id] }],
       })),
     };
-    const preferences: DraftBoardPreferences = { sort: "color", columnCount: 2, rows: "one", showHeaders: true };
+    const preferences: DraftBoardPreferences = { sort: "color", order: "none", columnCount: 2, rows: "one", showHeaders: true };
     const initial = reconcileWorkspaceState(createDraftWorkspaceState(), pool);
     const sorted = rebuildWorkspaceZone(initial, "deck", pool, poolGroups, preferences);
     expect(pool.map(({ instance_id }) => sorted.placements[instance_id].column)).toEqual([0, 1, 1]);

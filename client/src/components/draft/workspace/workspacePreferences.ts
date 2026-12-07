@@ -4,7 +4,7 @@ import { DRAFT_WORKSPACE_COLUMN_MAX, DRAFT_WORKSPACE_COLUMN_MIN } from "./types"
 
 export { DRAFT_WORKSPACE_COLUMN_MAX, DRAFT_WORKSPACE_COLUMN_MIN };
 
-export const DRAFT_WORKSPACE_PREFERENCES_SCHEMA_VERSION = 3 as const;
+export const DRAFT_WORKSPACE_PREFERENCES_SCHEMA_VERSION = 4 as const;
 export const DRAFT_WORKSPACE_BOARD_BREAKPOINT_PX = 1024;
 export const DRAFT_WORKSPACE_PACK_SCALE_DEFAULT = 1.65;
 export const DRAFT_WORKSPACE_PACK_SCALE_MIN = 0.4;
@@ -40,11 +40,26 @@ export type ResponsiveDraftLayout =
   | "tablet-landscape"
   | "desktop";
 export type DraftBoardSort = "cmc" | "color" | "rarity" | "type";
+export type DraftBoardOrder = DraftBoardSort | "name" | "none";
+export type DraftBoardOrdering = Pick<DraftBoardPreferences, "sort" | "order">;
+
+export const DEFAULT_BOARD_ORDERING = { sort: "color", order: "cmc" } as const;
+
+export function resolveBoardOrdering(
+  ordering: DraftBoardOrdering,
+  hasRarity: boolean,
+): DraftBoardOrdering {
+  const sort = !hasRarity && ordering.sort === "rarity" ? DEFAULT_BOARD_ORDERING.sort : ordering.sort;
+  const order = !hasRarity && ordering.order === "rarity" ? DEFAULT_BOARD_ORDERING.order : ordering.order;
+  return { sort, order: sort === order ? (sort === "cmc" ? "color" : "cmc") : order };
+}
+
 export type DraftBoardRows = "one" | "two";
 export type DraftCardPreviewMode = "none" | CardPreviewMode;
 
 export interface DraftBoardPreferences {
   sort: DraftBoardSort;
+  order: DraftBoardOrder;
   columnCount: number;
   rows: DraftBoardRows;
   showHeaders: boolean;
@@ -76,14 +91,14 @@ export interface DraftWorkspacePreferences {
 }
 
 const DECK_DEFAULTS: Readonly<DraftBoardPreferences> = {
-  sort: "cmc",
+  ...DEFAULT_BOARD_ORDERING,
   columnCount: 7,
   rows: "one",
   showHeaders: true,
 };
 
 const SIDEBOARD_DEFAULTS: Readonly<DraftBoardPreferences> = {
-  sort: "cmc",
+  ...DEFAULT_BOARD_ORDERING,
   columnCount: 6,
   rows: "one",
   showHeaders: true,
@@ -137,15 +152,7 @@ export function repairDraftWorkspacePackScale(value: unknown): number {
   ) / 100;
 }
 
-/**
- * The pile-scale half of the same repair, and the reason the schema version did
- * NOT move for this field: every stored-shape branch below runs this, and it is
- * total — a preferences blob written before `pileScale` existed has `undefined`
- * here and gets the default, which is exactly the migration the field needs. A
- * version bump would instead send every existing v3 blob down the
- * unknown-version arm and discard the player's pack scale, columns and sort
- * along with it.
- */
+/** Apply the pile-scale defaults to profiles written before the field existed. */
 export function repairDraftWorkspacePileScale(value: unknown): number {
   if (typeof value !== "number" || !Number.isFinite(value)) {
     return DRAFT_WORKSPACE_PILE_SCALE_DEFAULT;
@@ -160,10 +167,16 @@ export function repairDraftWorkspacePileScale(value: unknown): number {
 function repairBoardPreferences(
   value: unknown,
   defaults: Readonly<DraftBoardPreferences>,
+  legacy = true,
 ): DraftBoardPreferences {
-  if (!isRecord(value)) return { ...defaults };
+  const fallbackSort = legacy ? "cmc" : defaults.sort;
+  if (!isRecord(value)) return legacy ? { ...defaults, sort: "cmc", order: "color" } : { ...defaults };
+  const sort = isDraftBoardSort(value.sort) ? value.sort : fallbackSort;
+  const order = !legacy && (isDraftBoardSort(value.order) || value.order === "name" || value.order === "none")
+    ? value.order
+    : sort === "cmc" ? "color" : "cmc";
   return {
-    sort: isDraftBoardSort(value.sort) ? value.sort : defaults.sort,
+    ...resolveBoardOrdering({ sort, order }, true),
     columnCount: clampColumnCount(value.columnCount, defaults.columnCount),
     rows: isDraftBoardRows(value.rows) ? value.rows : defaults.rows,
     showHeaders: typeof value.showHeaders === "boolean" ? value.showHeaders : defaults.showHeaders,
@@ -263,7 +276,7 @@ export function repairDraftWorkspacePreferences(value: unknown): DraftWorkspaceP
       sideboard: repairBoardPreferences(value.sideboard, SIDEBOARD_DEFAULTS),
     };
   }
-  if (value.schemaVersion !== DRAFT_WORKSPACE_PREFERENCES_SCHEMA_VERSION) {
+  if (value.schemaVersion !== 3 && value.schemaVersion !== DRAFT_WORKSPACE_PREFERENCES_SCHEMA_VERSION) {
     return createDefaultDraftWorkspacePreferences();
   }
 
@@ -283,8 +296,8 @@ export function repairDraftWorkspacePreferences(value: unknown): DraftWorkspaceP
       : true,
     phoneDeckVisualColumnCaps: repairPhoneDeckVisualColumnCaps(value.phoneDeckVisualColumnCaps),
     tabletDeckVisualColumnCaps: repairTabletDeckVisualColumnCaps(value.tabletDeckVisualColumnCaps),
-    deck: repairBoardPreferences(value.deck, DECK_DEFAULTS),
-    sideboard: repairBoardPreferences(value.sideboard, SIDEBOARD_DEFAULTS),
+    deck: repairBoardPreferences(value.deck, DECK_DEFAULTS, value.schemaVersion === 3),
+    sideboard: repairBoardPreferences(value.sideboard, SIDEBOARD_DEFAULTS, value.schemaVersion === 3),
   };
 }
 

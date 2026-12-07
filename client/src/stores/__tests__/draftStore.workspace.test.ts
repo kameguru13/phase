@@ -399,7 +399,11 @@ describe("draft store workspace authority", () => {
     persistence.inspectActiveQuickDraftLifecycle.mockResolvedValue(null);
     // Module state, so it survives `reset()` and would otherwise leak the
     // geometry one test publishes into the next.
-    setArrivingCardBoardPreferences(createDefaultDraftWorkspacePreferences().deck);
+    setArrivingCardBoardPreferences({
+      ...createDefaultDraftWorkspacePreferences().deck,
+      sort: "cmc",
+      order: "none",
+    });
     useDraftStore.getState().reset();
     // `reset()` deliberately keeps the player's chosen bot difficulty, so pin
     // it here to keep tests independent of order.
@@ -703,7 +707,7 @@ describe("draft store workspace authority", () => {
   });
 
   it("keeps the first confirmed pick independent of the previous draft's sort", async () => {
-    const preferences: DraftBoardPreferences = { sort: "color", columnCount: 3, rows: "one", showHeaders: true };
+    const preferences: DraftBoardPreferences = { sort: "color", order: "none", columnCount: 3, rows: "one", showHeaders: true };
     const pool = [
       { ...card("pacifism", "Pacifism"), colors: ["W"] },
       { ...card("satyr", "Satyr Enchanter"), colors: ["G", "W"] },
@@ -746,7 +750,7 @@ describe("draft store workspace authority", () => {
     // column 2 here and column 6 under the seven-column default, so no default
     // can produce this result.
     setArrivingCardBoardPreferences({
-      sort: "cmc", columnCount: 3, rows: "one", showHeaders: true,
+      sort: "cmc", order: "none", columnCount: 3, rows: "one", showHeaders: true,
     });
     await restoreLegacyQuick();
     wasm.submit_pick.mockReturnValue(view([cardWithCmc("picked", 6)]));
@@ -768,7 +772,7 @@ describe("draft store workspace authority", () => {
     // with `expected 6 to be 2`.
     localStorage.setItem(DRAFT_WORKSPACE_PREFERENCES_KEY, JSON.stringify({
       ...createDefaultDraftWorkspacePreferences(),
-      deck: { sort: "cmc", columnCount: 3, rows: "one", showHeaders: true },
+      deck: { sort: "cmc", order: "none", columnCount: 3, rows: "one", showHeaders: true },
     }));
     // A fresh module registry: the initializer runs once per module instance,
     // and the instance this file imported statically is not it — drop
@@ -814,7 +818,7 @@ describe("draft store workspace authority", () => {
     // row through the engine classification and change where a drag lands on a
     // two-row board, which is not this change's business.
     setArrivingCardBoardPreferences({
-      sort: "cmc", columnCount: 7, rows: "two", showHeaders: true,
+      sort: "cmc", order: "none", columnCount: 7, rows: "two", showHeaders: true,
     });
     await restoreLegacyQuick();
     wasm.submit_pick.mockReturnValue(view([cardWithCmc("picked", 6)]));
@@ -1107,7 +1111,7 @@ describe("draft store workspace authority", () => {
     // a persisted or restored intent can therefore carry that shape into a
     // two-row board. Without the arm the arriving pass decides the row instead.
     setArrivingCardBoardPreferences({
-      sort: "cmc", columnCount: 7, rows: "two", showHeaders: true,
+      sort: "cmc", order: "none", columnCount: 7, rows: "two", showHeaders: true,
     });
     await restoreLegacyQuick();
     wasm.auto_pick.mockReturnValue(view([

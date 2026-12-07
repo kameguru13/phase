@@ -177,7 +177,14 @@ vi.mock("../../adapter/draft-adapter", async (importOriginal) => {
         // `catch` is bare — so it produces NO error event at all and the rows
         // would red through their reach-guards with nothing naming the cause.
         pool: Array.from({ length: stubConfig.poolSize }, (_, i) => ({
-          card_instance_id: `c${i}`,
+          instance_id: `c${i}`,
+          name: `Card ${i}`,
+          set_code: "TST",
+          collector_number: String(i + 1),
+          rarity: "common",
+          colors: [],
+          cmc: 1,
+          type_line: "Creature",
         })),
         standings: [],
         next_pairing_round: 1,

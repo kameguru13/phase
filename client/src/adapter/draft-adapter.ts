@@ -103,6 +103,8 @@ export interface DraftWorkspaceRowClassification {
   noncreature_instance_ids: string[];
 }
 
+export type PoolOrderKey = "mana_value" | "color" | "type" | "rarity" | "name";
+
 /** Typed filter contract mirroring `draft_core::view::PoolFilter` (#7546):
  * the display sends WHAT it asks for; the engine decides WHICH instances
  * match. Empty axis = unconstrained. */
@@ -111,6 +113,7 @@ export interface PoolFilter {
   types: DraftPoolGroupKind[];
   colors: DraftPoolGroupKind[];
   rarities: DraftPoolGroupKind[];
+  mana_value?: { min: number; max: number | null } | null;
 }
 
 /** Engine-computed filter option lists (`draft_core::view::PoolFilterOptions`):
@@ -1373,11 +1376,15 @@ export class DraftEngineOperationLease {
     ) as LocalFifoSession;
   }
 
-  filterPoolListing(listing: DraftCardInstance[], filter: PoolFilter): string[] {
+  filterPoolListing(listing: readonly DraftCardInstance[], filter: PoolFilter): string[] {
     return this.wasm.filter_pool_listing(
       JSON.stringify(listing),
       JSON.stringify(filter),
     ) as string[];
+  }
+
+  orderPoolListing(listing: readonly DraftCardInstance[], key: PoolOrderKey): string[] {
+    return this.wasm.order_pool_listing(JSON.stringify(listing), JSON.stringify(key)) as string[];
   }
 
   poolFilterOptions(pool: DraftCardInstance[]): PoolFilterOptions {
@@ -1899,10 +1906,15 @@ export class DraftAdapter {
    * guests; no draft session is required.
    */
   async filterPoolListing(
-    listing: DraftCardInstance[],
+    listing: readonly DraftCardInstance[],
     filter: PoolFilter,
   ): Promise<string[]> {
     return withDraftEngineOperation((lease) => lease.filterPoolListing(listing, filter));
+  }
+
+  /** Order physical copies from their metadata using the stateless engine projection. */
+  async orderPoolListing(listing: readonly DraftCardInstance[], key: PoolOrderKey): Promise<string[]> {
+    return withDraftEngineOperation((lease) => lease.orderPoolListing(listing, key));
   }
 
   /**

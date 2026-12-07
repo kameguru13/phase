@@ -2,14 +2,15 @@ import type { ReactNode, Ref } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { DraftWorkspaceCapabilities } from "../../../adapter/draft-adapter";
-import { PopoverMenu, popoverMenuItemClass } from "../../menu/PopoverMenu";
+import { PopoverMenu } from "../../menu/PopoverMenu";
+import { PoolOrderingControls } from "./PoolOrderingControls";
 import { DeckTypeCounts } from "./DeckTypeCounts";
 import {
   DRAFT_WORKSPACE_COLUMN_MAX,
   DRAFT_WORKSPACE_COLUMN_MIN,
   type DraftBoardPreferences,
   type DraftBoardRows,
-  type DraftBoardSort,
+  type DraftBoardOrdering,
 } from "./workspacePreferences";
 
 interface DraftWorkspaceToolbarProps {
@@ -25,13 +26,13 @@ interface DraftWorkspaceToolbarProps {
   phoneLayoutDialog?: boolean;
   phonePortraitDeckToolbar?: boolean;
   tabletMode?: boolean;
-  responsiveDraftGrouping?: boolean;
   compactPhoneDraft?: boolean;
   compactDeckTypeCounts?: boolean;
   builderTouchVisualToolbar?: boolean;
   visualColumnCapValue?: number;
   visualColumnCapMax?: number;
   onVisualColumnCapChange?(next: number): void;
+  onResort?(next: DraftBoardOrdering): void;
   onChange(next: DraftBoardPreferences): void;
 }
 
@@ -48,19 +49,25 @@ export function DraftWorkspaceToolbar({
   phoneLayoutDialog = false,
   phonePortraitDeckToolbar = false,
   tabletMode = false,
-  responsiveDraftGrouping = false,
   compactPhoneDraft = false,
   compactDeckTypeCounts = false,
   builderTouchVisualToolbar = false,
   visualColumnCapValue,
   visualColumnCapMax,
   onVisualColumnCapChange,
+  onResort,
   onChange,
 }: DraftWorkspaceToolbarProps) {
   const { t } = useTranslation("draft");
-  const sorts: DraftBoardSort[] = capabilities.rarity_group_order === null
-    ? ["cmc", "color", "type"]
-    : ["cmc", "color", "rarity", "type"];
+  const orderingControls = (presentation: "select" | "popover" | "buttons", close?: () => void) => (
+    <PoolOrderingControls
+      value={preferences}
+      hasRarity={capabilities.rarity_group_order !== null}
+      disabled={interactionLocked || onResort === undefined}
+      presentation={presentation}
+      onChange={(next) => { onResort?.(next); close?.(); }}
+    />
+  );
   const setRows = (rows: DraftBoardRows) => onChange({ ...preferences, rows });
   const rowControls = (
     <div
@@ -224,83 +231,17 @@ export function DraftWorkspaceToolbar({
                 <p className="mb-1 text-center text-sm font-semibold text-fg">{t("workspace.layout.maxPerRow")}</p>
                 {layoutCapControls}
               </div>
-              <div className="border-t border-hairline pt-2">
-                <h3 className="mb-1 text-center text-sm font-semibold text-fg">
-                  {t("workspace.sort.label")}{responsiveDraftGrouping ? ":" : ""}
-                </h3>
-                <div data-layout-sort-options className="grid grid-cols-2 gap-1.5">
-                  {sorts.map((sort) => (
-                    <button
-                      key={sort}
-                      type="button"
-                      aria-pressed={preferences.sort === sort}
-                      className={`${popoverMenuItemClass} justify-center text-center`}
-                      onClick={() => {
-                        onChange({ ...preferences, sort });
-                        close();
-                      }}
-                    >
-                      {t(`workspace.sort.${sort}`)}
-                    </button>
-                  ))}
-                </div>
+              <div data-layout-sort-options className="border-t border-hairline pt-2">
+                {orderingControls("buttons", close)}
               </div>
             </div>
           )}
         </PopoverMenu>
       ) : phoneMode ? (
-        <PopoverMenu
-          ariaLabel={t("workspace.sort.label")}
-          menuWidthPx={176}
-          renderTrigger={({ ref, open, toggle }) => (
-            <button
-              ref={ref}
-              type="button"
-              aria-haspopup="menu"
-              aria-expanded={open}
-              aria-label={t("workspace.sort.label")}
-              disabled={interactionLocked}
-              onClick={toggle}
-              className="inline-flex min-h-9 items-center gap-2 rounded-[6px] border border-hairline bg-slate-950/72 px-3 text-sm text-fg transition-colors hover:border-hairline-hover hover:bg-slate-900/88 disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              <span>{t("workspace.sort.label")}</span>
-              <span aria-hidden="true">▼</span>
-            </button>
-          )}
-        >
-          {(close) => sorts.map((sort) => (
-            <button
-              key={sort}
-              type="button"
-              role="menuitemradio"
-              aria-checked={preferences.sort === sort}
-              className={popoverMenuItemClass}
-              onClick={() => {
-                onChange({ ...preferences, sort });
-                close();
-              }}
-            >
-              {t(`workspace.sort.${sort}`)}
-            </button>
-          ))}
-        </PopoverMenu>
+        orderingControls("popover")
       ) : (
         <>
-          <label className="flex min-w-0 max-w-full items-center gap-2 text-sm text-fg-muted">
-            <span className="shrink-0">{t("workspace.sort.label")}</span>
-            <select
-              aria-label={t("workspace.sort.label")}
-              title={t("workspace.sort.label")}
-              value={preferences.sort}
-              className="min-h-9 min-w-0 max-w-48 rounded-[8px] border border-hairline bg-slate-950/72 px-3 text-sm text-fg transition-colors hover:border-hairline-hover hover:bg-slate-900/88 focus:border-jade/40 focus:outline-none focus:ring-2 focus:ring-jade/20"
-              onChange={(event) => onChange({ ...preferences, sort: event.target.value as DraftBoardSort })}
-              disabled={interactionLocked}
-            >
-              {sorts.map((sort) => (
-                <option key={sort} value={sort}>{t(`workspace.sort.${sort}`)}</option>
-              ))}
-            </select>
-          </label>
+          {orderingControls("select")}
           {rowControls}
           {columnControls}
           {showHeadersControl}

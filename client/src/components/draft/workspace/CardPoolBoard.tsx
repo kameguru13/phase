@@ -27,7 +27,8 @@ import {
   type WorkspaceMoveTarget,
 } from "./workspacePlacement";
 import type { DraftWorkspaceState, DraftZone } from "./types";
-import type { DraftBoardPreferences, DraftCardPreviewMode } from "./workspacePreferences";
+import { resolveBoardOrdering } from "./workspacePreferences";
+import type { DraftBoardOrdering, DraftBoardPreferences, DraftCardPreviewMode } from "./workspacePreferences";
 import type {
   DraftWorkspaceDragController,
   WorkspaceDragOrigin,
@@ -59,7 +60,6 @@ export interface CardPoolBoardProps {
   phoneLayoutDialog?: boolean;
   phonePortraitDeckToolbar?: boolean;
   tabletMode?: boolean;
-  responsiveDraftGrouping?: boolean;
   compactPhoneDraft?: boolean;
   compactDeckTypeCounts?: boolean;
   builderTouchVisualToolbar?: boolean;
@@ -71,6 +71,8 @@ export interface CardPoolBoardProps {
   desktopCardAreaMinHeight?: boolean;
   draggedSourceInstanceId?: string;
   dragProjection?: WorkspaceDragProjection;
+  visiblePoolIds?: ReadonlySet<string>;
+  onResort?(next: DraftBoardOrdering): void;
   onWorkspaceChange(next: DraftWorkspaceState): void;
   onPreferencesChange(next: DraftBoardPreferences): void;
 }
@@ -151,7 +153,6 @@ export function CardPoolBoard({
   phoneLayoutDialog = false,
   phonePortraitDeckToolbar = false,
   tabletMode = false,
-  responsiveDraftGrouping = false,
   compactPhoneDraft = false,
   compactDeckTypeCounts = false,
   builderTouchVisualToolbar = false,
@@ -163,6 +164,8 @@ export function CardPoolBoard({
   desktopCardAreaMinHeight = false,
   draggedSourceInstanceId,
   dragProjection,
+  visiblePoolIds,
+  onResort,
   onWorkspaceChange,
   onPreferencesChange,
 }: CardPoolBoardProps) {
@@ -176,7 +179,7 @@ export function CardPoolBoard({
   const pendingHeaderFocus = useRef<number | null>(null);
   const resolvedPreferences = {
     ...preferences,
-    sort: resolveAvailableBoardSort(preferences.sort, poolGroups.workspace_capabilities),
+    ...resolveBoardOrdering(preferences, poolGroups.workspace_capabilities.rarity_group_order !== null),
   };
   const resolvedOppositeZonePreferences = {
     ...oppositeZonePreferences,
@@ -193,6 +196,16 @@ export function CardPoolBoard({
     resolvedPreferences,
     dropState,
   );
+  const visibleModel = visiblePoolIds === undefined ? model : {
+    ...model,
+    columns: model.columns.map((column) => ({
+      ...column,
+      rows: column.rows.map((row) => ({
+        ...row,
+        cards: row.cards.filter((card) => card.isVirtualBasic || visiblePoolIds.has(card.instanceId)),
+      })),
+    })),
+  };
   const oppositeZone = zone === "deck" ? "sideboard" : "deck";
   const allPreferences = {
     [zone]: resolvedPreferences,
@@ -206,10 +219,10 @@ export function CardPoolBoard({
     resolvedOppositeZonePreferences,
   );
   const visualColumnGroups = visualColumnCap === undefined
-    ? [model.columns]
+    ? [visibleModel.columns]
     : Array.from(
-      { length: Math.ceil(model.columns.length / visualColumnCap) },
-      (_, groupIndex) => model.columns.slice(
+      { length: Math.ceil(visibleModel.columns.length / visualColumnCap) },
+      (_, groupIndex) => visibleModel.columns.slice(
         groupIndex * visualColumnCap,
         (groupIndex + 1) * visualColumnCap,
       ),
@@ -369,6 +382,7 @@ export function CardPoolBoard({
   const handlePreferencesChange = (next: DraftBoardPreferences) => {
     if (interactionLocked) return;
     const requiresRebuild = next.sort !== resolvedPreferences.sort
+      || next.order !== resolvedPreferences.order
       || next.rows !== resolvedPreferences.rows
       || next.columnCount !== resolvedPreferences.columnCount;
     if (next.columnCount < resolvedPreferences.columnCount) {
@@ -380,6 +394,7 @@ export function CardPoolBoard({
     if (requiresRebuild) {
       const onlyRowsChanged = next.rows !== resolvedPreferences.rows
         && next.sort === resolvedPreferences.sort
+        && next.order === resolvedPreferences.order
         && next.columnCount === resolvedPreferences.columnCount;
       onWorkspaceChange(onlyRowsChanged
         ? rebuildWorkspaceZoneRows(workspace, zone, poolGroups, next)
@@ -403,9 +418,9 @@ export function CardPoolBoard({
     card: WorkspaceCardEntryModel,
   ) => {
     if (interactionLocked) return;
-    const location = cardLocation(model, card.instanceId);
+    const location = cardLocation(visibleModel, card.instanceId);
     if (location === null) return;
-    const stack = model.columns[location.column].rows[location.row].cards;
+    const stack = visibleModel.columns[location.column].rows[location.row].cards;
     let focusTarget: WorkspaceCardEntryModel | null = null;
     let moveTarget: WorkspaceMoveTarget | null = null;
 
@@ -445,19 +460,19 @@ export function CardPoolBoard({
           break;
         case "ArrowUp":
           focusTarget = stack[location.index - 1]
-            ?? (location.row === 1 ? crossRowCard(model, location, 0) : null);
+            ?? (location.row === 1 ? crossRowCard(visibleModel, location, 0) : null);
           break;
         case "ArrowDown":
           focusTarget = stack[location.index + 1]
             ?? (location.row === 0 && model.rowCount === 2
-              ? crossRowCard(model, location, 1)
+              ? crossRowCard(visibleModel, location, 1)
               : null);
           break;
         case "ArrowLeft":
-          focusTarget = horizontalCard(model, location, -1);
+          focusTarget = horizontalCard(visibleModel, location, -1);
           break;
         case "ArrowRight":
-          focusTarget = horizontalCard(model, location, 1);
+          focusTarget = horizontalCard(visibleModel, location, 1);
           break;
         case "Home":
           focusTarget = stack[0] ?? null;
@@ -525,12 +540,12 @@ export function CardPoolBoard({
         capabilities={poolGroups.workspace_capabilities}
         minusRef={minusRef}
         onChange={handlePreferencesChange}
+        onResort={onResort}
         interactionLocked={interactionLocked}
         phoneMode={phoneToolbar}
         phoneLayoutDialog={phoneLayoutDialog}
         phonePortraitDeckToolbar={phonePortraitDeckToolbar}
         tabletMode={tabletMode}
-        responsiveDraftGrouping={responsiveDraftGrouping}
         compactPhoneDraft={compactPhoneDraft}
         compactDeckTypeCounts={compactDeckTypeCounts}
         builderTouchVisualToolbar={builderTouchVisualToolbar}
@@ -588,7 +603,7 @@ export function CardPoolBoard({
               ...(model.rowCount === 2 ? { gridTemplateRows: "subgrid" } : {}),
             }}
           >
-          {model.columns.map(renderColumn)}
+          {visibleModel.columns.map(renderColumn)}
           </div>
           </div>
         ) : (

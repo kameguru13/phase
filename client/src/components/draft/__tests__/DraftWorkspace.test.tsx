@@ -10,7 +10,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { DraftCardInstance, DraftPoolGroups } from "../../../adapter/draft-adapter";
+import { DraftAdapter, type DraftCardInstance, type DraftPoolGroups } from "../../../adapter/draft-adapter";
 import { useMultiplayerDraftStore } from "../../../stores/multiplayerDraftStore";
 import { usePreferencesStore } from "../../../stores/preferencesStore";
 import { CompactSideboard } from "../workspace/CompactSideboard";
@@ -304,8 +304,8 @@ function preferences(
     ...defaults,
     explicitView: "board",
     sideboardCollapsed: false,
-    deck: { ...defaults.deck, columnCount: 4, rows: "one" },
-    sideboard: { ...defaults.sideboard, columnCount: 2, rows: "one" },
+    deck: { ...defaults.deck, sort: "cmc", order: "none", columnCount: 4, rows: "one" },
+    sideboard: { ...defaults.sideboard, sort: "cmc", order: "none", columnCount: 2, rows: "one" },
     ...overrides,
   };
 }
@@ -340,11 +340,12 @@ function StatefulWorkspace({
   responsiveContext?: "draft" | "builder";
 }) {
   const [workspace, setWorkspace] = useState(initialWorkspace);
+  const [defaultGroups] = useState(() => groups(cards));
   const [workspacePreferences, setPreferences] = useState(initialPreferences);
   return (
     <DraftWorkspace
       pool={cards}
-      poolGroups={poolGroups ?? groups(cards)}
+      poolGroups={poolGroups ?? defaultGroups}
       workspace={workspace}
       preferences={workspacePreferences}
       interactionLocked={interactionLocked}
@@ -472,7 +473,7 @@ describe("draft workspace shell", () => {
     const cards = [card("deck"), card("side")];
     const preferenceChanges = vi.fn();
     const initialPreferences = preferences({
-      deck: { sort: "cmc", columnCount: 7, rows: "two", showHeaders: false },
+      deck: { sort: "cmc", order: "none", columnCount: 7, rows: "two", showHeaders: false },
       sideboardCollapsed: true,
     });
     const { container } = render(
@@ -494,7 +495,7 @@ describe("draft workspace shell", () => {
     );
 
     const deck = container.querySelector<HTMLElement>('[data-zone="deck"]')!;
-    expect(within(deck).queryByRole("combobox", { name: "Group by" })).not.toBeInTheDocument();
+    expect(within(deck).queryByRole("button", { name: "Group by" })).not.toBeInTheDocument();
     expect(within(deck).queryByRole("group", { name: "Board rows" })).not.toBeInTheDocument();
     expect(within(deck).queryByRole("checkbox", { name: "Show headers" })).not.toBeInTheDocument();
     const layoutTrigger = within(deck).getByRole("button", { name: "Layout" });
@@ -504,11 +505,11 @@ describe("draft workspace shell", () => {
     const layoutDialog = screen.getByRole("dialog", { name: "Layout" });
     expect(within(layoutDialog).getByRole("heading", { name: "Columns" })).toBeInTheDocument();
     expect(within(layoutDialog).getByText("Max columns per row")).toBeInTheDocument();
-    expect(within(layoutDialog).getByText("Group by:")).toBeInTheDocument();
+    const grouping = within(layoutDialog).getByRole("group", { name: "Group by" });
+    expect(within(layoutDialog).getByRole("group", { name: "Then order by" })).toBeInTheDocument();
     expect(within(layoutDialog).getByRole("group", { name: "Max columns per row" })).toBeInTheDocument();
-    expect(layoutDialog.querySelector("[data-layout-sort-options]")).toHaveClass("grid", "grid-cols-2");
-    expect(within(layoutDialog).getByRole("button", { name: "Mana value" })).toHaveAttribute("aria-pressed", "true");
-    const colorSort = within(layoutDialog).getByRole("button", { name: "Color" });
+    expect(within(grouping).getByRole("button", { name: "Mana value" })).toHaveAttribute("aria-pressed", "true");
+    const colorSort = within(grouping).getByRole("button", { name: "Color" });
     expect(colorSort).toHaveAttribute("aria-pressed", "false");
     fireEvent.click(colorSort);
     expect(preferenceChanges).toHaveBeenCalledWith(expect.objectContaining({
@@ -2488,7 +2489,7 @@ describe("draft workspace shell", () => {
     expect(deckToolbar.firstElementChild).toBe(deckHeading);
     expect(deckToolbar).toHaveClass("py-1.5");
     expect(deckToolbar).not.toHaveClass("py-2.5");
-    expect(deckToolbar).toContainElement(within(deckToolbar).getByRole("combobox", { name: "Group by" }));
+    expect(deckToolbar).toContainElement(within(deckToolbar).getByRole("button", { name: "Group by" }));
     expect(screen.getByText("Sideboard (0 cards)")).toBeInTheDocument();
   });
 
@@ -2595,8 +2596,8 @@ describe("draft workspace shell", () => {
     expect(screen.getByRole("button", { name: "Visual builder" })).toHaveClass("min-h-11");
     const phonePrimary = container.querySelector<HTMLElement>("[data-compact-pool-primary-controls]")!;
     expect(within(phonePrimary).getAllByRole("button").map((button) => button.textContent))
-      .toEqual(["Group by", "Add Lands", "Visual builder"]);
-    expect(phonePrimary.children[2]).toHaveAttribute("data-deck-type-counts");
+      .toEqual(["Group by", "Filters", "Add Lands", "Visual builder"]);
+    expect(phonePrimary.children[3]).toHaveAttribute("data-deck-type-counts");
     expect(container.querySelector("[data-compact-pool-trailing-controls]")).toHaveClass("ml-auto");
     expect(container.querySelector("[data-deck-type-counts]")).toHaveClass("text-[0.65625rem]");
     expect(screen.queryByRole("region", { name: "Compact sideboard" })).not.toBeInTheDocument();
@@ -2635,9 +2636,9 @@ describe("draft workspace shell", () => {
     expect(screen.getByRole("toolbar", { name: "Board layout" })).toHaveClass("px-2");
     expect(container.querySelector("[data-deck-type-counts]")).toHaveClass("text-[0.65625rem]");
     const phoneVisualToolbar = screen.getByRole("toolbar", { name: "Board layout" });
-    expect(Array.from(phoneVisualToolbar.children).slice(0, 5).map((child) => (
+    expect(Array.from(phoneVisualToolbar.children).slice(0, 6).map((child) => (
       child.hasAttribute("data-deck-type-counts") ? "DeckTypeCounts" : child.textContent
-    ))).toEqual(["Layout", "Add Lands", "DeckTypeCounts", "Show headers", "Text builder"]);
+    ))).toEqual(["Layout", "Add Lands", "DeckTypeCounts", "Show headers", "Filters", "Text builder"]);
 
     rerender(<DraftWorkspace
       {...props}
@@ -2646,7 +2647,7 @@ describe("draft workspace shell", () => {
     />);
     const tabletPrimary = container.querySelector<HTMLElement>("[data-compact-pool-primary-controls]")!;
     expect(within(tabletPrimary).getAllByRole("button").map((button) => button.textContent))
-      .toEqual(["Group by", "Add Lands", "Visual builder"]);
+      .toEqual(["Group by", "Filters", "Add Lands", "Visual builder"]);
     expect(within(tabletPrimary).getByRole("button", { name: "Visual builder" })).toHaveClass("min-h-11");
     expect(container.querySelector("[data-deck-type-counts]")).toHaveClass("text-sm");
     expect(container.querySelector<HTMLElement>("[data-zone='deck']")).toHaveClass("overflow-hidden");
@@ -2655,7 +2656,8 @@ describe("draft workspace shell", () => {
     expect(screen.queryByRole("heading", { name: "Deck (1 card)", level: 2 })).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Compact sideboard" })).not.toBeInTheDocument();
     fireEvent.click(within(tabletPrimary).getByRole("button", { name: "Group by" }));
-    fireEvent.click(screen.getByRole("menuitemradio", { name: "Color" }));
+    const sortDialog = within(screen.getByRole("dialog", { name: "Group by" }));
+    fireEvent.click(within(sortDialog.getByRole("group", { name: "Group by" })).getByRole("button", { name: "Color" }));
     expect(within(tabletPrimary).getByRole("button", { name: "Group by" })).toBeInTheDocument();
 
     rerender(<DraftWorkspace
@@ -2667,9 +2669,9 @@ describe("draft workspace shell", () => {
     expect(screen.getByRole("toolbar", { name: "Board layout" })).toHaveClass("px-4");
     expect(container.querySelector("[data-deck-type-counts]")).toHaveClass("text-sm");
     const tabletVisualToolbar = screen.getByRole("toolbar", { name: "Board layout" });
-    expect(Array.from(tabletVisualToolbar.children).slice(0, 5).map((child) => (
+    expect(Array.from(tabletVisualToolbar.children).slice(0, 6).map((child) => (
       child.hasAttribute("data-deck-type-counts") ? "DeckTypeCounts" : child.textContent
-    ))).toEqual(["Layout", "Add Lands", "DeckTypeCounts", "Headers", "Text builder"]);
+    ))).toEqual(["Layout", "Add Lands", "DeckTypeCounts", "Headers", "Filters", "Text builder"]);
     expect(screen.getByRole("button", { name: "Text builder" })).toHaveClass("ml-auto");
 
     rerender(<DraftWorkspace
@@ -2796,7 +2798,7 @@ describe("draft workspace shell", () => {
     expect(screen.getByText("No cards in this view")).toBeInTheDocument();
   });
 
-  it("resolves_restored_rarity_to_cmc_for_cube_board_ui_order_and_mutations", () => {
+  it("resolves_restored_rarity_to_color_for_cube_board_ui_order_and_mutations", () => {
     const cards = [
       card("low", "Low Cost", "CUB", "1", 1),
       card("high", "High Cost", "CUB", "2", 3),
@@ -2812,7 +2814,7 @@ describe("draft workspace shell", () => {
           high: { zone: "deck", row: 0, column: 1, order: 0 },
         })}
         initialPreferences={preferences({
-          deck: { sort: "rarity", columnCount: 2, rows: "one", showHeaders: true },
+          deck: { sort: "rarity", order: "none", columnCount: 2, rows: "one", showHeaders: true },
         })}
         workspaceChanges={workspaceChanges}
         preferenceChanges={preferenceChanges}
@@ -2824,17 +2826,18 @@ describe("draft workspace shell", () => {
       .map((element) => element.getAttribute("data-instance-id"))).toEqual(["low", "high"]);
     const headers = within(deck).getAllByRole("banner");
     expect(headers).toHaveLength(2);
-    expect(headers[0].querySelector("[data-sort-designation]")).toHaveAttribute("title", "Mana value 1");
-    expect(headers[1].querySelector("[data-sort-designation]")).toHaveAttribute("title", "Mana value 3");
+    expect(headers[0].querySelector("[data-sort-designation]")).toHaveAttribute("title", "Blue");
+    expect(headers[1].querySelector("[data-sort-designation]")).toHaveAttribute("title", "Blue");
 
-    const sortSelect = within(deck).getByRole("combobox", { name: "Group by" });
-    expect(sortSelect).toHaveValue("cmc");
+    const sortSelect = within(deck).getByRole("button", { name: "Group by" });
+    expect(sortSelect).toHaveTextContent("Color");
     expect(preferenceChanges).not.toHaveBeenCalled();
     sortSelect.focus();
-    fireEvent.change(sortSelect, { target: { value: "color" } });
+    fireEvent.click(sortSelect);
+    fireEvent.click(screen.getByRole("option", { name: "Type" }));
     expect(sortSelect).toHaveFocus();
     expect(preferenceChanges).toHaveBeenLastCalledWith(expect.objectContaining({
-      deck: expect.objectContaining({ sort: "color" }),
+      deck: expect.objectContaining({ sort: "type" }),
     }));
     expect(screen.queryByRole("option", { name: "Rarity" })).not.toBeInTheDocument();
 
@@ -2847,7 +2850,7 @@ describe("draft workspace shell", () => {
 
     fireEvent.click(twoRows);
     expect(preferenceChanges).toHaveBeenLastCalledWith(expect.objectContaining({
-      deck: expect.objectContaining({ sort: "color", rows: "two" }),
+      deck: expect.objectContaining({ sort: "type", rows: "two" }),
     }));
     expect(lastWorkspaceChange(workspaceChanges).placements.low.zone).toBe("deck");
     expect(lastWorkspaceChange(workspaceChanges).placements.high.zone).toBe("deck");
@@ -2932,8 +2935,8 @@ describe("draft workspace shell", () => {
     const cards = [card("moving")];
     const workspaceChanges = vi.fn();
     const twoRowDeck = preferences({
-      deck: { sort: "cmc", columnCount: 4, rows: "two", showHeaders: true },
-      sideboard: { sort: "color", columnCount: 2, rows: "one", showHeaders: true },
+      deck: { sort: "cmc", order: "none", columnCount: 4, rows: "two", showHeaders: true },
+      sideboard: { sort: "color", order: "none", columnCount: 2, rows: "one", showHeaders: true },
     });
     render(
       <StatefulWorkspace
@@ -2959,8 +2962,8 @@ describe("draft workspace shell", () => {
     const cards = [card("moving")];
     const workspaceChanges = vi.fn();
     const asymmetric = preferences({
-      deck: { sort: "cmc", columnCount: 2, rows: "two", showHeaders: true },
-      sideboard: { sort: "color", columnCount: 4, rows: "one", showHeaders: true },
+      deck: { sort: "cmc", order: "none", columnCount: 2, rows: "two", showHeaders: true },
+      sideboard: { sort: "color", order: "none", columnCount: 4, rows: "one", showHeaders: true },
     });
     render(
       <StatefulWorkspace
@@ -3069,7 +3072,7 @@ describe("draft workspace shell", () => {
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(toggle.querySelector("[aria-hidden='true']")).toBeInTheDocument();
     expect(toggle).toBeEnabled();
-    expect(within(collapsed).queryByRole("combobox", { name: "Group by" })).not.toBeInTheDocument();
+    expect(within(collapsed).queryByRole("button", { name: "Group by" })).not.toBeInTheDocument();
     expect(within(collapsed).queryByRole("group", { name: "Board rows" })).not.toBeInTheDocument();
     expect(within(collapsed).queryByRole("group", { name: "Board columns" })).not.toBeInTheDocument();
     expect(within(collapsed).queryByRole("checkbox", { name: "Show headers" })).not.toBeInTheDocument();
@@ -3405,7 +3408,7 @@ describe("draft workspace shell", () => {
     expect(toggle).toHaveAttribute("title", "Hide sideboard");
     expect(toggle).toHaveAttribute("aria-expanded", "true");
     expect(toggle.querySelector("[aria-hidden='true']")).toBeInTheDocument();
-    expect(within(toolbar).getByRole("combobox", { name: "Group by" })).toBeInTheDocument();
+    expect(within(toolbar).getByRole("button", { name: "Group by" })).toBeInTheDocument();
     expect(within(toolbar).getByRole("group", { name: "Board rows" })).toBeInTheDocument();
     expect(within(toolbar).getByRole("group", { name: "Board columns" })).toBeInTheDocument();
     expect(within(toolbar).getByRole("checkbox", { name: "Show headers" })).toBeInTheDocument();
@@ -3414,6 +3417,247 @@ describe("draft workspace shell", () => {
 
     rerender(<DraftWorkspace {...props} interactionLocked />);
     expect(within(sideboard).getByRole("button", { name: "Hide sideboard" })).toBeDisabled();
-    expect(within(sideboard).getByRole("combobox", { name: "Group by" })).toBeDisabled();
+    expect(within(sideboard).getByRole("button", { name: "Group by" })).toBeDisabled();
+  });
+});
+
+describe("explicit workspace ordering and filters", () => {
+  function pendingOrder() {
+    let resolve!: (value: string[]) => void;
+    let reject!: (error: Error) => void;
+    const promise = new Promise<string[]>((yes, no) => {
+      resolve = yes;
+      reject = no;
+    });
+    return { promise, resolve, reject };
+  }
+
+  const cards = [card("a", "Alpha"), card("b", "Beta"), card("side", "Side")];
+  const initial = state({
+    a: { zone: "deck", column: 2, row: 0, order: 0 },
+    b: { zone: "deck", column: 2, row: 0, order: 1 },
+    side: { zone: "sideboard", column: 0, row: 0, order: 0 },
+  });
+
+  function setup(compact = false) {
+    const workspaceChanges = vi.fn();
+    const preferenceChanges = vi.fn();
+    const rendered = render(
+      <StatefulWorkspace
+        cards={cards}
+        initialWorkspace={initial}
+        initialPreferences={preferences({
+          explicitView: compact ? "compact" : "board",
+          deck: { ...preferences().deck, sort: "color", order: "cmc" },
+        })}
+        workspaceChanges={workspaceChanges}
+        preferenceChanges={preferenceChanges}
+        responsiveLayout={compact ? "phone-portrait" : "desktop"}
+        responsiveContext="builder"
+      />,
+    );
+    const deck = within(rendered.container.querySelector<HTMLElement>('[data-zone="deck"]')!);
+    const sideboard = within(rendered.container.querySelector<HTMLElement>('[data-zone="sideboard"]')!);
+    return { ...rendered, deck, sideboard, workspaceChanges, preferenceChanges };
+  }
+
+  it("commits a same-key re-sort and Reset from defaults", async () => {
+    const order = vi.spyOn(DraftAdapter.prototype, "orderPoolListing").mockResolvedValue(["b", "a"]);
+    const { deck, preferenceChanges, workspaceChanges } = setup();
+    fireEvent.click(deck.getByRole("button", { name: "Then order by" }));
+    fireEvent.click(screen.getByRole("option", { name: "Mana value" }));
+    await waitFor(() => expect(preferenceChanges).toHaveBeenCalledTimes(1));
+    expect(order).toHaveBeenLastCalledWith(cards.slice(0, 2), "mana_value");
+    expect(lastWorkspaceChange(workspaceChanges).placements.b.order).toBe(0);
+
+    fireEvent.click(deck.getByRole("button", { name: "Filters" }));
+    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+    await waitFor(() => expect(preferenceChanges).toHaveBeenCalledTimes(2));
+    expect(order).toHaveBeenCalledTimes(2);
+    expect(preferenceChanges.mock.lastCall?.[0].deck).toMatchObject({ sort: "color", order: "cmc" });
+  });
+
+  it("swaps the axes on collisions and skips the engine when order is None", async () => {
+    const order = vi.spyOn(DraftAdapter.prototype, "orderPoolListing").mockResolvedValue(["b", "a"]);
+    const { deck, preferenceChanges, workspaceChanges } = setup();
+    fireEvent.click(deck.getByRole("button", { name: "Group by" }));
+    fireEvent.click(screen.getByRole("option", { name: "Mana value" }));
+    await waitFor(() => expect(preferenceChanges.mock.lastCall?.[0].deck)
+      .toMatchObject({ sort: "cmc", order: "color" }));
+    expect(order).toHaveBeenLastCalledWith(cards.slice(0, 2), "color");
+
+    fireEvent.click(deck.getByRole("button", { name: "Swap grouping and order" }));
+    await waitFor(() => expect(preferenceChanges.mock.lastCall?.[0].deck)
+      .toMatchObject({ sort: "color", order: "cmc" }));
+    expect(order).toHaveBeenCalledTimes(2);
+
+    fireEvent.click(deck.getByRole("button", { name: "Then order by" }));
+    fireEvent.click(screen.getByRole("option", { name: "None" }));
+    expect(preferenceChanges.mock.lastCall?.[0].deck).toMatchObject({ sort: "color", order: "none" });
+    expect(order).toHaveBeenCalledTimes(2);
+    expect(lastWorkspaceChange(workspaceChanges).placements.a.order).toBe(0);
+  });
+
+  it("drops older requests and requests from an unmounted board", async () => {
+    const old = pendingOrder();
+    const current = pendingOrder();
+    const last = pendingOrder();
+    const order = vi.spyOn(DraftAdapter.prototype, "orderPoolListing")
+      .mockReturnValueOnce(old.promise).mockReturnValueOnce(current.promise).mockReturnValueOnce(last.promise);
+    const { deck, preferenceChanges, workspaceChanges, unmount } = setup();
+    const chooseOrder = (name: string) => {
+      fireEvent.click(deck.getByRole("button", { name: "Then order by" }));
+      fireEvent.click(screen.getByRole("option", { name }));
+    };
+    chooseOrder("Name");
+    chooseOrder("Type");
+    await act(async () => current.resolve(["b", "a"]));
+    expect(preferenceChanges.mock.lastCall?.[0].deck.order).toBe("type");
+    await act(async () => old.resolve(["a", "b"]));
+    expect(lastWorkspaceChange(workspaceChanges).placements.b.order).toBe(0);
+
+    chooseOrder("Mana value");
+    unmount();
+    await act(async () => last.resolve(["a", "b"]));
+    expect(order).toHaveBeenCalledTimes(3);
+    expect(workspaceChanges).toHaveBeenCalledTimes(1);
+    expect(preferenceChanges).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["card move", "column edit", "rejection"] as const)("discards a pending re-sort after %s", async (edit) => {
+    const request = pendingOrder();
+    vi.spyOn(DraftAdapter.prototype, "orderPoolListing").mockReturnValue(request.promise);
+    const { deck, preferenceChanges, workspaceChanges } = setup();
+    fireEvent.click(deck.getByRole("button", { name: "Then order by" }));
+    fireEvent.click(screen.getByRole("option", { name: "Name" }));
+    if (edit === "card move") {
+      fireEvent.keyDown(deck.getByRole("button", { name: "Inspect Beta" }), { key: "ArrowLeft", ctrlKey: true });
+    } else if (edit === "column edit") {
+      fireEvent.click(deck.getByRole("button", { name: "Add column" }));
+    }
+    if (edit !== "rejection") expect(workspaceChanges).toHaveBeenCalled();
+    const writes = workspaceChanges.mock.calls.length;
+    const settings = preferenceChanges.mock.calls.length;
+    await act(async () => {
+      if (edit === "rejection") request.reject(new Error("ordering unavailable"));
+      else request.resolve(["b", "a"]);
+    });
+    expect(workspaceChanges).toHaveBeenCalledTimes(writes);
+    expect(preferenceChanges).toHaveBeenCalledTimes(settings);
+  });
+
+  it("preserves an opposite-zone edit when a pending re-sort resolves", async () => {
+    const request = pendingOrder();
+    vi.spyOn(DraftAdapter.prototype, "orderPoolListing").mockReturnValue(request.promise);
+    const { deck, sideboard, workspaceChanges, preferenceChanges } = setup();
+    fireEvent.click(deck.getByRole("button", { name: "Then order by" }));
+    fireEvent.click(screen.getByRole("option", { name: "Name" }));
+    fireEvent.keyDown(sideboard.getByRole("button", { name: "Inspect Side" }), { key: "ArrowRight", ctrlKey: true });
+    const sidePlacement = lastWorkspaceChange(workspaceChanges).placements.side;
+    expect(sidePlacement.column).toBe(1);
+    await act(async () => request.resolve(["b", "a"]));
+    const result = lastWorkspaceChange(workspaceChanges);
+    expect(result.placements.side).toEqual(sidePlacement);
+    expect(result.placements.b.order).toBe(0);
+    expect(preferenceChanges.mock.lastCall?.[0].deck.order).toBe("name");
+  });
+
+  it.each(["deck", "sideboard"] as const)("checks an authoritative %s edit before React renders it", async (zone) => {
+    const request = pendingOrder();
+    vi.spyOn(DraftAdapter.prototype, "orderPoolListing").mockReturnValue(request.promise);
+    const poolGroups = groups(cards);
+    const workspaceChanges = vi.fn();
+    const preferenceChanges = vi.fn();
+    let latest = initial;
+    const { container } = render(
+      <DraftWorkspace
+        pool={cards}
+        poolGroups={poolGroups}
+        workspace={initial}
+        preferences={preferences()}
+        readLatestWorkspace={() => ({ workspace: latest, pool: cards, groups: poolGroups, locked: false })}
+        onWorkspaceChange={workspaceChanges}
+        onPreferencesChange={preferenceChanges}
+      />,
+    );
+    const deck = within(container.querySelector<HTMLElement>('[data-zone="deck"]')!);
+    fireEvent.click(deck.getByRole("button", { name: "Then order by" }));
+    fireEvent.click(screen.getByRole("option", { name: "Name" }));
+    const id = zone === "deck" ? "b" : "side";
+    latest = {
+      ...initial,
+      placements: { ...initial.placements, [id]: { ...initial.placements[id], column: 1, order: 0 } },
+    };
+    await act(async () => request.resolve(["b", "a"]));
+    if (zone === "deck") {
+      expect(workspaceChanges).not.toHaveBeenCalled();
+      expect(preferenceChanges).not.toHaveBeenCalled();
+    } else {
+      expect(lastWorkspaceChange(workspaceChanges).placements.side).toEqual(latest.placements.side);
+      expect(preferenceChanges).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("routes a compact popover choice through the engine and renders its permutation", async () => {
+    const order = vi.spyOn(DraftAdapter.prototype, "orderPoolListing").mockResolvedValue(["b", "a", "side"]);
+    const { deck } = setup(true);
+    fireEvent.click(deck.getByRole("button", { name: "Group by" }));
+    const menu = screen.getByRole("dialog", { name: "Group by" });
+    fireEvent.click(within(within(menu).getByRole("group", { name: "Then order by" })).getByRole("button", { name: "Name" }));
+    await waitFor(() => expect(deck.getAllByRole("button", { name: /^(Alpha|Beta)$/ })
+      .map((button) => button.textContent)).toEqual(["Beta", "Alpha"]));
+    expect(order).toHaveBeenLastCalledWith(cards, "name");
+  });
+
+  it("sends the selected filters and counts only physical cards in both zones", async () => {
+    const filter = vi.spyOn(DraftAdapter.prototype, "filterPoolListing").mockResolvedValue(["b", "side"]);
+    const workspaceChanges = vi.fn();
+    const { container } = render(
+      <StatefulWorkspace
+        cards={cards}
+        initialWorkspace={state({
+          ...initial.placements,
+          basic: { zone: "deck", column: 3, row: 0, order: 0 },
+        }, [{ instanceId: "basic", name: "Island" }])}
+        initialPreferences={preferences()}
+        workspaceChanges={workspaceChanges}
+      />,
+    );
+    const deck = within(container.querySelector<HTMLElement>('[data-zone="deck"]')!);
+    fireEvent.click(deck.getByRole("button", { name: "Filters" }));
+    const filters = within(screen.getByRole("group", { name: "Filters" }));
+    fireEvent.click(filters.getByRole("button", { name: "Blue" }));
+    fireEvent.click(filters.getByRole("button", { name: "Common" }));
+    fireEvent.click(filters.getByRole("button", { name: "Creature" }));
+    fireEvent.change(filters.getByRole("combobox", { name: "Minimum mana value" }), { target: { value: "7" } });
+    expect(filter).toHaveBeenLastCalledWith(cards, expect.objectContaining({
+      colors: ["blue"], rarities: ["common"], types: ["creature"], mana_value: { min: 7, max: null },
+    }));
+    expect(await screen.findByText("Showing 2 of 3")).toBeInTheDocument();
+    expect(deck.getByRole("button", { name: "Inspect Island" })).toBeInTheDocument();
+    expect(workspaceChanges).not.toHaveBeenCalled();
+  });
+
+  it("ignores stale filter projections and keeps an edited placement", async () => {
+    const old = pendingOrder();
+    const current = pendingOrder();
+    const filter = vi.spyOn(DraftAdapter.prototype, "filterPoolListing")
+      .mockReturnValueOnce(old.promise).mockReturnValueOnce(current.promise);
+    const { deck, workspaceChanges } = setup();
+    fireEvent.keyDown(deck.getByRole("button", { name: "Inspect Beta" }), { key: "ArrowLeft", ctrlKey: true });
+    expect(lastWorkspaceChange(workspaceChanges).placements.b.column).toBe(1);
+    const writes = workspaceChanges.mock.calls.length;
+    fireEvent.click(deck.getByRole("button", { name: "Filters" }));
+    const search = screen.getByRole("searchbox", { name: "Search card names" });
+    fireEvent.change(search, { target: { value: "Alpha" } });
+    fireEvent.change(search, { target: { value: "Beta" } });
+    await act(async () => current.resolve(["b"]));
+    expect(filter).toHaveBeenLastCalledWith(cards, expect.objectContaining({ query: "Beta" }));
+    expect(screen.getByText("Showing 1 of 3")).toBeInTheDocument();
+    expect(deck.queryByRole("button", { name: "Inspect Alpha" })).not.toBeInTheDocument();
+    await act(async () => old.resolve(["a"]));
+    expect(deck.getByRole("button", { name: "Inspect Beta" })).toBeInTheDocument();
+    expect(deck.queryByRole("button", { name: "Inspect Alpha" })).not.toBeInTheDocument();
+    expect(workspaceChanges).toHaveBeenCalledTimes(writes);
   });
 });

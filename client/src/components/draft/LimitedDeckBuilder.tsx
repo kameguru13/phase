@@ -48,6 +48,7 @@ import type { CardHoverInfo } from "../card/CardPreview";
 import { HoverCardPreview } from "../card/HoverCardPreview";
 import { ManaCurve } from "./ManaCurve";
 import { AverageManaCost, DeckStatistics } from "./DeckStatistics";
+import type { WorkspaceOrderingSnapshot } from "./workspace/usePoolOrdering";
 import { DraftWorkspace } from "./workspace/DraftWorkspace";
 import { useDraftWorkspaceDrag } from "./workspace/useDraftWorkspaceDrag";
 import type { DraftWorkspaceState } from "./workspace/types";
@@ -765,6 +766,7 @@ interface WorkspaceDeckBuilderControllerBase {
   workspace: DraftWorkspaceState;
   preferences: DraftWorkspacePreferences;
   interactionLocked: boolean;
+  readLatestWorkspace?(): WorkspaceOrderingSnapshot | undefined;
   onWorkspaceChange: (next: DraftWorkspaceState) => void;
   onPreferencesChange: (next: DraftWorkspacePreferences) => void;
   onSubmitDeck: (commanders?: string[], companion?: string | null) => void | Promise<void>;
@@ -1776,6 +1778,7 @@ function WorkspaceDeckBuilder({
       compactDeckControls={<>{compactLandControls}{exportControl}</>}
       responsiveLayout={responsiveLayout}
       responsiveContext="builder"
+      readLatestWorkspace={controller.readLatestWorkspace}
       onWorkspaceChange={onWorkspaceChange}
       onPreferencesChange={onPreferencesChange}
       onCardHover={handleHover}

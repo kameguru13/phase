@@ -21,6 +21,7 @@ import { DraftSteps } from "../components/draft/DraftSteps";
 import { SetSelector } from "../components/draft/SetSelector";
 import { PackDisplay, type PackDisplayController } from "../components/draft/PackDisplay";
 import { DraftWorkspace } from "../components/draft/workspace/DraftWorkspace";
+import type { WorkspaceOrderingSnapshot } from "../components/draft/workspace/usePoolOrdering";
 import { resolveWorkspacePickPlacement } from "../components/draft/workspace/workspacePlacement";
 import {
   useDraftWorkspaceDrag,
@@ -61,6 +62,13 @@ type DraftSetupMode = "quick" | "sealed" | "cube";
 const SEALED_PACK_COUNT = 6;
 /** Boosters a draft opens by default; the player may line up a different count. */
 const DRAFT_PACK_COUNT = 3;
+
+function readLatestWorkspace(): WorkspaceOrderingSnapshot | undefined {
+  const { view, workspaceState, pickInteractionLocked } = useDraftStore.getState();
+  if (!view || !workspaceState) return undefined;
+  return { workspace: workspaceState, pool: view.pool, groups: view.pool_groups, locked: pickInteractionLocked };
+}
+
 function readPickInteraction(): DraftPickInteractionSnapshot {
   const state = useDraftStore.getState();
   return {
@@ -855,6 +863,7 @@ export function DraftPage() {
                   mobileOverlay
                   mobileWorkspaceOpen={mobileWorkspaceOpen}
                   onMobileWorkspaceOpenChange={setMobileWorkspaceOpen}
+                  readLatestWorkspace={readLatestWorkspace}
                   onWorkspaceChange={(next) => useDraftStore.getState().setWorkspaceState(next)}
                   onPreferencesChange={handleWorkspacePreferencesChange}
                   onCardHover={setHoveredCard}
@@ -872,6 +881,7 @@ export function DraftPage() {
               workspace: workspaceState,
               preferences: workspacePreferences,
               interactionLocked: pickInteractionLocked,
+              readLatestWorkspace,
               onWorkspaceChange: (next) => useDraftStore.getState().setWorkspaceState(next),
               onPreferencesChange: handleWorkspacePreferencesChange,
               onAddBasicLand: (name) => useDraftStore.getState().addBasicLand(name),

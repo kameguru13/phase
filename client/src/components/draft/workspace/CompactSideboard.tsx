@@ -28,6 +28,7 @@ import type {
 interface CompactSideboardProps {
   pool: readonly DraftCardInstance[];
   poolGroups: DraftPoolGroups;
+  visiblePoolIds?: ReadonlySet<string>;
   workspace: DraftWorkspaceState;
   preferences: Readonly<Record<DraftZone, DraftBoardPreferences>>;
   interactionLocked?: boolean;
@@ -65,6 +66,7 @@ const RESPONSIVE_STACK_LAYOUTS: Readonly<Record<Exclude<ResponsiveDraftLayout, "
 export function CompactSideboard({
   pool,
   poolGroups,
+  visiblePoolIds,
   workspace,
   preferences,
   interactionLocked = false,
@@ -92,11 +94,14 @@ export function CompactSideboard({
     preferences.sideboard,
   );
   const cards = sideboard.columns.flatMap((column) => (
-    column.rows.flatMap((row) => row.cards)
+    column.rows.flatMap((row) => row.cards.filter(matchesFilter))
   ));
-  const visibleCards = draggedSourceInstanceId === undefined
-    ? cards
-    : cards.filter((card) => card.instanceId !== draggedSourceInstanceId);
+  function matchesFilter(card: WorkspaceCardEntryModel) {
+    return card.isVirtualBasic || visiblePoolIds === undefined || visiblePoolIds.has(card.instanceId);
+  }
+  const isVisible = (card: WorkspaceCardEntryModel) =>
+    card.instanceId !== draggedSourceInstanceId && matchesFilter(card);
+  const visibleCards = cards.filter(isVisible);
   const builderPhoneLayout = responsiveContext === "builder"
     && (responsiveLayout === "phone-portrait" || responsiveLayout === "phone-landscape");
   const draftPhoneLayout = responsiveContext === "draft"
@@ -131,7 +136,7 @@ export function CompactSideboard({
     let index = 0;
     for (const column of sideboard.columns) {
       for (const row of column.rows) {
-        const visibleRowCount = row.cards.filter((card) => card.instanceId !== draggedSourceInstanceId).length;
+        const visibleRowCount = row.cards.filter(isVisible).length;
         if (column.column === dragProjection.column && row.row === dragProjection.row) {
           return index + visibleRowCount;
         }

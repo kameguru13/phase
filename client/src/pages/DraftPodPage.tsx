@@ -55,6 +55,7 @@ import {
   type ResponsiveDraftLayout,
 } from "../components/draft/workspace/workspacePreferences";
 import { DraftWorkspace } from "../components/draft/workspace/DraftWorkspace";
+import type { WorkspaceOrderingSnapshot } from "../components/draft/workspace/usePoolOrdering";
 import { resolveWorkspacePickPlacement } from "../components/draft/workspace/workspacePlacement";
 import {
   useDraftWorkspaceDrag,
@@ -104,6 +105,12 @@ import { useEffectiveOffline } from "../stores/connectivityStore";
 // ── Setup Mode ────────────────────────────────────────────────────────
 
 type SetupMode = "choose" | "host" | "join";
+
+function readLatestWorkspace(): WorkspaceOrderingSnapshot | undefined {
+  const { view, workspaceState, pickInteractionLocked, paused } = useMultiplayerDraftStore.getState();
+  if (!view || !workspaceState) return undefined;
+  return { workspace: workspaceState, pool: view.pool, groups: view.pool_groups, locked: paused || pickInteractionLocked || draftViewPresentation(view).isReadOnly };
+}
 
 function readPickInteraction(): DraftPickInteractionSnapshot {
   const state = useMultiplayerDraftStore.getState();
@@ -1427,6 +1434,7 @@ function DraftingPhaseContent({
               preferences={workspacePreferences}
               interactionLocked={interactionLocked}
               dragController={dragController}
+              readLatestWorkspace={readLatestWorkspace}
               onWorkspaceChange={(next) => useMultiplayerDraftStore.getState().setWorkspaceState(next)}
               onPreferencesChange={handlePreferencesChange}
               onCardHover={setHoveredCard}
@@ -1542,6 +1550,7 @@ function PodDeckBuilder({
           preferences,
           interactionLocked,
           capabilities: { kind: "editable-pool", suggestions: mode.kind === "deckbuilding" },
+          readLatestWorkspace,
           onWorkspaceChange: (next) => useMultiplayerDraftStore.getState().setWorkspaceState(next),
           onPreferencesChange: handlePreferencesChange,
           onAddBasicLand: (name) => useMultiplayerDraftStore.getState().addBasicLand(name),
