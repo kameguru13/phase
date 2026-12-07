@@ -767,7 +767,7 @@ interface WorkspaceDeckBuilderControllerBase {
   preferences: DraftWorkspacePreferences;
   interactionLocked: boolean;
   readLatestWorkspace?(): WorkspaceOrderingSnapshot | undefined;
-  onWorkspaceChange: (next: DraftWorkspaceState) => void;
+  onWorkspaceChange: (next: DraftWorkspaceState) => boolean | void;
   onPreferencesChange: (next: DraftWorkspacePreferences) => void;
   onSubmitDeck: (commanders?: string[], companion?: string | null) => void | Promise<void>;
   /**

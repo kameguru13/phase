@@ -186,7 +186,8 @@ export interface DraftWorkspaceProps {
   deckControls?: ReactNode;
   compactDeckControls?: ReactNode;
   readLatestWorkspace?(): WorkspaceOrderingSnapshot | undefined;
-  onWorkspaceChange(next: DraftWorkspaceState): void;
+  /** Return false when the workspace owner rejects the change. */
+  onWorkspaceChange(next: DraftWorkspaceState): boolean | void;
   onPreferencesChange(next: DraftWorkspacePreferences): void;
   onCardHover?(info: CardHoverInfo | null): void;
   responsiveLayout?: ResponsiveDraftLayout;
@@ -221,17 +222,21 @@ export function DraftWorkspace({
   const [poolFilter, setPoolFilter] = useState<PoolFilter>(EMPTY_POOL_FILTER);
   const [filtered, setFiltered] = useState<{
     pool: readonly DraftCardInstance[];
+    filter: PoolFilter;
     ids: ReadonlySet<string>;
   }>();
   useLayoutEffect(() => {
     if (!poolFilterActive(poolFilter)) return;
     let current = true;
     filterPoolListing(pool, poolFilter).then((ids) => {
-      if (current) setFiltered({ pool, ids: new Set(ids) });
+      if (current) setFiltered({ pool, filter: poolFilter, ids: new Set(ids) });
     }).catch(() => {});
     return () => { current = false; };
   }, [pool, poolFilter]);
-  const visiblePoolIds = poolFilterActive(poolFilter) && filtered?.pool === pool ? filtered.ids : undefined;
+  // Show the unfiltered pool and total count while this request is pending or failed.
+  const visiblePoolIds = poolFilterActive(poolFilter) && filtered?.pool === pool && filtered.filter === poolFilter
+    ? filtered.ids
+    : undefined;
   const filterCount = Number(poolFilter.query.trim() !== "") + Number(poolFilter.types.length > 0)
     + Number(poolFilter.colors.length > 0) + Number(poolFilter.rarities.length > 0)
     + Number(poolFilter.mana_value != null);

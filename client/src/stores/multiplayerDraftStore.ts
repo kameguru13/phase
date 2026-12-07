@@ -521,7 +521,7 @@ interface MultiplayerDraftActions {
   autoPickCard: (placementHints?: DraftAutoPickPlacementHints) => Promise<DraftPickOutcome>;
   /** Ask the authoritative pod host to suggest basics for the current deckbuilding workspace. */
   autoSuggestLands: () => Promise<void>;
-  setWorkspaceState: (next: DraftWorkspaceState) => void;
+  setWorkspaceState: (next: DraftWorkspaceState) => boolean;
   setWorkspacePlacement: (instanceId: string, placement: DraftCardPlacement) => void;
   addBasicLand: (name: string) => void;
   removeBasicLand: (name: string) => void;
@@ -3195,10 +3195,11 @@ export const useMultiplayerDraftStore = create<
   setWorkspaceState: (next) => {
     const state = get();
     if (state.pickInteractionLocked || !state.view || !state.workspaceState
-      || draftViewPresentation(state.view).isReadOnly) return;
+      || draftViewPresentation(state.view).isReadOnly) return false;
     const reconciled = reconcileWorkspaceState(next, state.view.pool);
-    if (reconciled === state.workspaceState) return;
+    if (reconciled === state.workspaceState) return true;
     installWorkspace({ view: state.view, base: reconciled, publish: true });
+    return true;
   },
 
   setWorkspacePlacement: (instanceId, placement) => {

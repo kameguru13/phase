@@ -233,7 +233,7 @@ interface DraftStoreActions {
     placementHint?: DraftPickPlacementHint,
   ): Promise<DraftPickOutcome>;
   autoPickCard(destination?: "deck", placementHints?: DraftAutoPickPlacementHints): Promise<DraftPickOutcome>;
-  setWorkspaceState(next: DraftWorkspaceState): void;
+  setWorkspaceState(next: DraftWorkspaceState): boolean;
   setWorkspacePlacement(instanceId: string, placement: DraftCardPlacement): void;
   selectCard(cardInstanceId: string | null): void;
   addBasicLand(name: string): void;
@@ -2028,7 +2028,7 @@ export const useDraftStore = create<DraftStoreState & DraftStoreActions>()((set,
 
   setWorkspaceState: (next) => {
     const state = get();
-    if (workspaceMutationBlocked(state) || !state.view) return;
+    if (workspaceMutationBlocked(state) || !state.view) return false;
     installWorkspace({
       kind: "state",
       authoritativeView: state.view,
@@ -2036,6 +2036,7 @@ export const useDraftStore = create<DraftStoreState & DraftStoreActions>()((set,
       patch: {},
       persistence: "schedule",
     });
+    return true;
   },
 
   setWorkspacePlacement: (instanceId, placement) => {

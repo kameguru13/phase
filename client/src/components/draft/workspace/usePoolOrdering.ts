@@ -24,7 +24,7 @@ interface OrderingInput extends WorkspaceOrderingSnapshot {
   draggingFrom?: DraftZone;
   draggingTo?: DraftZone;
   readLatest?(): WorkspaceOrderingSnapshot | undefined;
-  onWorkspaceChange(next: DraftWorkspaceState): void;
+  onWorkspaceChange(next: DraftWorkspaceState): boolean | void;
   onPreferencesChange(next: DraftWorkspacePreferences): void;
 }
 
@@ -121,9 +121,10 @@ export function usePoolOrdering(input: OrderingInput) {
     if (zoneChanged(before, latest, zone)) return;
     const nextPreferences = { ...latest.preferences, [zone]: { ...latest.preferences[zone], ...ordering } };
     const nextWorkspace = rebuildWorkspaceZone(latest.workspace, zone, latest.pool, latest.groups, nextPreferences[zone], ranks);
+    // The store can reject a layout while an exclusive operation is pending.
+    // Publish the corresponding preferences only after the layout is accepted.
+    if (latest.onWorkspaceChange(nextWorkspace) === false) return;
     update({ ...latest, workspace: nextWorkspace, preferences: nextPreferences });
-    // Both callbacks run in the same React batch.
-    latest.onWorkspaceChange(nextWorkspace);
     latest.onPreferencesChange(nextPreferences);
     if (latest.view === "compact") {
       setCompactOrder(ranks === undefined ? undefined : { ordering, ranks });
@@ -141,8 +142,7 @@ export function usePoolOrdering(input: OrderingInput) {
     compactRanks,
     publishWorkspace(next: DraftWorkspaceState) {
       const latest = live.current;
-      update({ ...latest, workspace: next });
-      latest.onWorkspaceChange(next);
+      if (latest.onWorkspaceChange(next) !== false) update({ ...latest, workspace: next });
     },
     publishPreferences(next: DraftWorkspacePreferences) {
       const latest = live.current;

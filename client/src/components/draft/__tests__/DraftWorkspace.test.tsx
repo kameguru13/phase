@@ -3638,6 +3638,30 @@ describe("explicit workspace ordering and filters", () => {
     expect(workspaceChanges).not.toHaveBeenCalled();
   });
 
+  it("shows the unfiltered pool while a replacement filter is pending or rejected", async () => {
+    const replacement = pendingOrder();
+    const filter = vi.spyOn(DraftAdapter.prototype, "filterPoolListing")
+      .mockResolvedValueOnce(["a"]).mockReturnValueOnce(replacement.promise);
+    const { deck } = setup();
+    fireEvent.click(deck.getByRole("button", { name: "Filters" }));
+    const search = screen.getByRole("searchbox", { name: "Search card names" });
+    fireEvent.change(search, { target: { value: "Alpha" } });
+    expect(await screen.findByText("Showing 1 of 3")).toBeInTheDocument();
+    expect(deck.queryByRole("button", { name: "Inspect Beta" })).not.toBeInTheDocument();
+
+    const expectUnfiltered = () => {
+      expect(screen.getByText("Showing 3 of 3")).toBeInTheDocument();
+      expect(screen.queryByText("Showing 1 of 3")).not.toBeInTheDocument();
+      expect(deck.getByRole("button", { name: "Inspect Alpha" })).toBeInTheDocument();
+      expect(deck.getByRole("button", { name: "Inspect Beta" })).toBeInTheDocument();
+    };
+    fireEvent.change(search, { target: { value: "Beta" } });
+    expect(filter).toHaveBeenLastCalledWith(cards, expect.objectContaining({ query: "Beta" }));
+    expectUnfiltered();
+    await act(async () => { replacement.reject(new Error("filter unavailable")); });
+    expectUnfiltered();
+  });
+
   it("ignores stale filter projections and keeps an edited placement", async () => {
     const old = pendingOrder();
     const current = pendingOrder();

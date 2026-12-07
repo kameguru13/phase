@@ -7,11 +7,12 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { draftViewPrompt, type DraftCardInstance, type DraftPlayerView } from "../../adapter/draft-adapter";
+import { DraftAdapter, draftViewPrompt, type DraftCardInstance, type DraftPlayerView } from "../../adapter/draft-adapter";
 import { DRAFT_WORKSPACE_PREFERENCES_KEY } from "../../constants/storage";
 import { createDefaultDraftWorkspacePreferences } from "../../components/draft/workspace/workspacePreferences";
 import type { LocalDeckBuilderController } from "../../components/draft/LimitedDeckBuilder";
 import type { PackDisplayController, PackDisplayPresentation } from "../../components/draft/PackDisplay";
+import { DraftWorkspace } from "../../components/draft/workspace/DraftWorkspace";
 import { projectWorkspaceLandCounts } from "../../components/draft/workspace/workspaceProjection";
 import { ShellProvider } from "../../components/chrome/ShellContext";
 
@@ -310,6 +311,71 @@ describe("DraftPage local deckbuilding wiring", () => {
     expect(wasm.local_fifo_submit_deck).toHaveBeenCalledWith(
       7, JSON.stringify(["Grizzly Bears", "Plains"]), "[]", expect.any(BigInt), null, '["c1",null]',
     );
+  });
+
+  it("keeps the layout and saved order when a pending re-sort resolves during deck submission", async () => {
+    const preferences = createDefaultDraftWorkspacePreferences();
+    const savedPreferences = JSON.stringify(preferences);
+    localStorage.setItem(DRAFT_WORKSPACE_PREFERENCES_KEY, savedPreferences);
+    const alpha = card("a", "Alpha");
+    const beta = card("b", "Beta");
+    const groups = view().pool_groups;
+    groups.color_groups = [{
+      kind: "colorless",
+      total: 2,
+      cards: [alpha, beta].map((card) => ({ card, count: 1, instance_ids: [card.instance_id] })),
+    }];
+    wasm.start_quick_draft.mockReturnValue(started({ status: "Deckbuilding", pool: [beta, alpha], pool_groups: groups }));
+    await act(async () => { await useDraftStore.getState().startDraft("pool", "TST", "Test", 2); });
+    act(() => { useDraftStore.setState({ phase: "deckbuilding" }); });
+    render(<MemoryRouter><DraftPage /></MemoryRouter>);
+    const controller = captured.local!;
+    render(
+      <DraftWorkspace
+        pool={controller.view.pool}
+        poolGroups={controller.view.pool_groups}
+        workspace={controller.workspace}
+        preferences={controller.preferences}
+        responsiveContext="builder"
+        readLatestWorkspace={controller.readLatestWorkspace}
+        onWorkspaceChange={controller.onWorkspaceChange}
+        onPreferencesChange={controller.onPreferencesChange}
+      />,
+    );
+    const original = useDraftStore.getState().workspaceState;
+    let finishOrder!: (ids: string[]) => void;
+    const ordering = new Promise<string[]>((resolve) => { finishOrder = resolve; });
+    const order = vi.spyOn(DraftAdapter.prototype, "orderPoolListing").mockReturnValue(ordering);
+    const chooseName = () => {
+      fireEvent.click(screen.getByRole("button", { name: "Then order by" }));
+      fireEvent.click(screen.getByRole("option", { name: "Name" }));
+    };
+    try {
+      chooseName();
+      expect(order).toHaveBeenCalledWith([beta, alpha], "name");
+
+      let failValidation!: (error: Error) => void;
+      formatGate.evaluate.mockReturnValueOnce(new Promise((_resolve, reject) => { failValidation = reject; }));
+      const submission = Promise.resolve(controller.onSubmitDeck()).catch((error: unknown) => error);
+      expect(formatGate.evaluate).toHaveBeenCalledTimes(1);
+      expect(useDraftStore.getState().pickInteractionLocked).toBe(false);
+      await act(async () => { finishOrder(["a", "b"]); });
+      expect(useDraftStore.getState().workspaceState).toBe(original);
+      expect(localStorage.getItem(DRAFT_WORKSPACE_PREFERENCES_KEY)).toBe(savedPreferences);
+
+      const validationError = new Error("validation unavailable");
+      await act(async () => { failValidation(validationError); expect(await submission).toBe(validationError); });
+      // The same request commits both values once the store releases the lock.
+      chooseName();
+      await waitFor(() => {
+        expect(JSON.parse(localStorage.getItem(DRAFT_WORKSPACE_PREFERENCES_KEY)!).deck.order).toBe("name");
+      });
+      expect(useDraftStore.getState().workspaceState).not.toBe(original);
+      expect(useDraftStore.getState().workspaceState?.placements.a.order).toBe(0);
+      expect(useDraftStore.getState().workspaceState?.placements.b.order).toBe(1);
+    } finally {
+      order.mockRestore();
+    }
   });
 
   it("shows a strict Bo3 launch reason, keeps the choice, and allows a later legal retry", async () => {
