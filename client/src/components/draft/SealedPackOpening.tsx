@@ -188,7 +188,10 @@ function GridCard({ card, stage, staggerIndex, handoff, onFanComplete }: {
             times: [0, 0.25, 1],
             ease: [0.2, 0.8, 0.2, 1],
           }}
-          onAnimationComplete={onFanComplete}
+          onAnimationComplete={onFanComplete && (() => {
+            // An interrupted fan can finish after its card has unmounted.
+            if (slot.current) onFanComplete();
+          })}
         >
           <PullCard card={card} />
         </motion.div>
@@ -256,6 +259,11 @@ function SealedPoolReview({ groups, poolSize, onComplete }: {
 }) {
   const { t } = useTranslation("draft");
   const reduceMotion = useReducedMotion();
+  const buildDeckButton = useRef<HTMLButtonElement>(null);
+
+  useLayoutEffect(() => {
+    buildDeckButton.current?.focus({ preventScroll: true });
+  }, []);
 
   return (
     <motion.div initial={reduceMotion ? false : { opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} className="flex flex-col gap-7">
@@ -289,7 +297,7 @@ function SealedPoolReview({ groups, poolSize, onComplete }: {
         </section>
       ))}
       <div className="flex justify-center pt-2">
-        <button type="button" onClick={onComplete} className={menuButtonClass({ tone: "emerald", size: "lg" })}>
+        <button type="button" ref={buildDeckButton} onClick={onComplete} className={menuButtonClass({ tone: "emerald", size: "lg" })}>
           {t("sealedOpening.buildDeck")}
         </button>
       </div>
@@ -309,6 +317,7 @@ export function SealedPackOpening({ view, onComplete }: SealedPackOpeningProps) 
   const stage = useRef<HTMLDivElement>(null);
   const currentButton = useRef<HTMLButtonElement>(null);
   const nextPackButton = useRef<HTMLButtonElement>(null);
+  const skipButton = useRef<HTMLButtonElement>(null);
   const openButton = useRef<HTMLButtonElement>(null);
   const focusCurrent = useRef(false);
   const stageWidth = useStageWidth(stage, !openAllMode && packIndex < packs.length);
@@ -367,6 +376,12 @@ export function SealedPackOpening({ view, onComplete }: SealedPackOpeningProps) 
     } else {
       dispatch({ type: "skip" });
     }
+  };
+  const finishFan = () => {
+    if (skipButton.current === document.activeElement) {
+      nextPackButton.current?.focus({ preventScroll: true });
+    }
+    dispatch({ type: "fanDone", run });
   };
   const nextPack = () => {
     dispatch({ type: "reset" });
@@ -433,9 +448,7 @@ export function SealedPackOpening({ view, onComplete }: SealedPackOpeningProps) 
                           stage={stage}
                           staggerIndex={fanning ? index - fanFrom : null}
                           handoff={settle === "animated" && !fanning}
-                          onFanComplete={fanning && index === cardCount - 1
-                            ? () => dispatch({ type: "fanDone", run })
-                            : undefined}
+                          onFanComplete={fanning && index === cardCount - 1 ? finishFan : undefined}
                         />
                       )}
                     </div>
@@ -499,7 +512,7 @@ export function SealedPackOpening({ view, onComplete }: SealedPackOpeningProps) 
                   </button>
                 )}
                 {(phase !== "done" || fanFrom !== null) && (
-                  <button type="button" onClick={skip} className={SECONDARY_BUTTON}>
+                  <button type="button" ref={skipButton} onClick={skip} className={SECONDARY_BUTTON}>
                     {t("sealedOpening.skipAnimation")}
                   </button>
                 )}

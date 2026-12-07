@@ -14,19 +14,25 @@ vi.mock("../../../hooks/useCardImage", () => ({
 const motionTest = vi.hoisted(() => ({
   reduced: false,
   deferTear: false,
+  deferFan: false,
   tears: [] as (() => void)[],
+  finishFan: undefined as (() => void) | undefined,
 }));
 
 vi.mock("framer-motion", async (importOriginal) => {
   const actual = await importOriginal<typeof import("framer-motion")>();
   const { forwardRef } = await import("react");
-  const Div = forwardRef<HTMLDivElement, HTMLMotionProps<"div">>((props, ref) => {
-    if (!motionTest.deferTear || !("data-sealed-tear-drop" in props)) {
-      return <actual.motion.div ref={ref} {...props} />;
+  const Div = forwardRef<HTMLDivElement, HTMLMotionProps<"div"> & { "data-sealed-fan"?: string }>((props, ref) => {
+    const deferTear = motionTest.deferTear && "data-sealed-tear-drop" in props;
+    const deferFan = motionTest.deferFan && props["data-sealed-fan"] === "";
+    if (props.onAnimationComplete && (deferTear || deferFan)) {
+      const { onAnimationComplete, ...other } = props;
+      const finish = () => onAnimationComplete({});
+      if (deferTear) motionTest.tears.push(finish);
+      else motionTest.finishFan = finish;
+      return <actual.motion.div ref={ref} {...other} />;
     }
-    const { onAnimationComplete, ...other } = props;
-    if (onAnimationComplete) motionTest.tears.push(() => onAnimationComplete({}));
-    return <actual.motion.div ref={ref} {...other} />;
+    return <actual.motion.div ref={ref} {...props} />;
   });
   return {
     ...actual,
@@ -44,7 +50,9 @@ afterEach(() => {
   MotionGlobalConfig.skipAnimations = false;
   motionTest.reduced = false;
   motionTest.deferTear = false;
+  motionTest.deferFan = false;
   motionTest.tears.length = 0;
+  motionTest.finishFan = undefined;
 });
 
 const VIEW: DraftPlayerView = {
@@ -172,6 +180,7 @@ const VIEW: DraftPlayerView = {
 describe("SealedPackOpening", () => {
   it("reveals each engine-provided pack before showing the type-grouped pool", async () => {
     const onComplete = vi.fn();
+    const user = userEvent.setup();
     render(
       <SealedPackOpening
         view={{ ...VIEW, sealed_packs: [[VIEW.pool[0]], [VIEW.pool[1]]] }}
@@ -191,12 +200,14 @@ describe("SealedPackOpening", () => {
     fireEvent.click(screen.getByRole("button", { name: "Skip animation" }));
     expect(await screen.findAllByText("Shock")).toHaveLength(2);
 
-    fireEvent.click(screen.getByRole("button", { name: "View your pool" }));
+    expect(screen.getByRole("button", { name: "View your pool" })).toHaveFocus();
+    await user.keyboard("{Enter}");
     expect(await screen.findByRole("heading", { name: "Your sealed pool" })).toBeInTheDocument();
     expect(screen.getByText("Creature (1)")).toBeInTheDocument();
     expect(screen.getByText("Instant (2)")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Build deck" }));
+    expect(screen.getByRole("button", { name: "Build deck" })).toHaveFocus();
+    await user.keyboard("{Enter}");
     expect(onComplete).toHaveBeenCalledOnce();
   });
 
@@ -392,6 +403,30 @@ describe("SealedPackOpening", () => {
     } else {
       expect(container.querySelectorAll("[data-sealed-grid-face]")).toHaveLength(3);
     }
+  });
+
+  it.each(["Next pack", "View your pool"])("moves keyboard focus from Skip to %s when the fan finishes", async (progression) => {
+    motionTest.deferTear = true;
+    motionTest.deferFan = true;
+    const user = userEvent.setup();
+    const packs = progression === "Next pack" ? [VIEW.pool, [VIEW.pool[0]]] : [VIEW.pool];
+    const { container } = render(
+      <SealedPackOpening view={{ ...VIEW, pack_count: packs.length, sealed_packs: packs }} onComplete={vi.fn()} />,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Open pack" }));
+    act(() => motionTest.tears[0]());
+    const showAll = screen.getByRole("button", { name: "Show all" });
+    act(() => showAll.focus());
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("button", { name: progression })).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(screen.getByRole("button", { name: "Skip animation" })).toHaveFocus();
+
+    act(() => motionTest.finishFan?.());
+    expect(screen.queryByRole("button", { name: "Skip animation" })).not.toBeInTheDocument();
+    expect(container.querySelectorAll("[data-sealed-grid-face]")).toHaveLength(3);
+    expect(screen.getByRole("button", { name: progression })).toHaveFocus();
   });
 
   it("ignores an interrupted pack's tear completion while the next pack is tearing", () => {

@@ -120,6 +120,69 @@ async function faceGeometry(page: Page) {
   );
 }
 
+async function showAllWithFanSample(page: Page, packOriginY: number) {
+  return page.getByRole("button", { name: "Show all" }).evaluate(async (button, originY) => {
+    const stage = document.querySelector("[data-sealed-stage]")!;
+    const [revealedSlot, , firstUnseenSlot, secondUnseenSlot] = Array.from(stage.querySelectorAll("[data-sealed-slot]"));
+    const fanSelector = "[data-sealed-fan]";
+    const center = (element: Element) => {
+      const { x, y, width, height } = element.getBoundingClientRect();
+      return [x + width / 2, y + height / 2] as const;
+    };
+    const fanStart = new Promise<{ fromOrigin: number; fromSlot: number }>((resolve, reject) => {
+      // Observe insertion before the first animation frame can move the face.
+      const observer = new MutationObserver(() => {
+        const first = firstUnseenSlot.querySelector(fanSelector);
+        if (!first) return;
+        observer.disconnect();
+        clearTimeout(timeout);
+        const [x, y] = center(first);
+        const [slotX, slotY] = center(firstUnseenSlot);
+        const board = stage.getBoundingClientRect();
+        resolve({
+          fromOrigin: Math.hypot(x - (board.left + board.width / 2), y - (board.top + originY)),
+          fromSlot: Math.hypot(x - slotX, y - slotY),
+        });
+      });
+      observer.observe(firstUnseenSlot, { childList: true, subtree: true });
+      const timeout = setTimeout(() => {
+        observer.disconnect();
+        reject(new Error("Show all did not mount the first unseen face"));
+      }, 1500);
+    });
+    // Chromium exposes Motion's opacity keyframes, which use the fan's stagger.
+    const opacityDelay = (slot: Element) => {
+      const effects = slot.querySelector(fanSelector)?.getAnimations().map((animation) => animation.effect);
+      return effects?.find((effect) => effect instanceof KeyframeEffect &&
+        effect.getKeyframes().some((keyframe) => "opacity" in keyframe))?.getTiming().delay;
+    };
+    const firstFrames = async () => {
+      const deadline = performance.now() + 1500;
+      while (performance.now() < deadline) {
+        await new Promise(requestAnimationFrame);
+        const revealed = revealedSlot.querySelector("[data-sealed-grid-face]");
+        const delay = opacityDelay(firstUnseenSlot);
+        const nextDelay = opacityDelay(secondUnseenSlot);
+        if (revealed && delay !== undefined && nextDelay !== undefined) {
+          const a = revealed.getBoundingClientRect();
+          const b = revealedSlot.getBoundingClientRect();
+          return {
+            delay,
+            nextDelay,
+            revealedFromSlot: Math.hypot(a.x - b.x, a.y - b.y, a.width - b.width, a.height - b.height),
+            revealedCount: stage.querySelectorAll("[data-sealed-grid-face]").length,
+            fanCount: stage.querySelectorAll(fanSelector).length,
+          };
+        }
+      }
+      throw new Error("Show all did not start both unseen face animations");
+    };
+    (button as HTMLButtonElement).click();
+    const [start, frames] = await Promise.all([fanStart, firstFrames()]);
+    return { ...start, ...frames };
+  }, packOriginY);
+}
+
 for (const width of [375, 1280]) {
   test(`hands off the revealed faces and fans the rest without shifting the layout at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
@@ -127,7 +190,11 @@ for (const width of [375, 1280]) {
     await page.evaluate(async () => { await document.fonts.ready; });
     const closed = await bounds(page);
     await open(page);
-    await expect(page.locator("[data-sealed-tear]")).toBeAttached();
+    const tear = page.locator("[data-sealed-tear]");
+    const packOriginY = await tear.evaluate((element) => {
+      const { top, height } = element.getBoundingClientRect();
+      return top + height / 2 - element.closest("[data-sealed-stage]")!.getBoundingClientRect().top;
+    });
     expect(await bounds(page)).toEqual(closed);
     await expect(spotlight(page)).toBeVisible();
     await expect(spotlight(page)).toHaveAccessibleName(REVEAL_ORDER[0].name);
@@ -139,11 +206,16 @@ for (const width of [375, 1280]) {
     }
     await page.getByRole("button", { name: "Next card" }).click();
     await expect(spotlight(page)).toHaveAccessibleName(REVEAL_ORDER[1].name);
-    await page.getByRole("button", { name: "Show all" }).click();
+    const sample = await showAllWithFanSample(page, packOriginY);
     expect(await bounds(page)).toEqual(closed);
-    await expect(gridFaces(page)).toHaveCount(2);
-    await expect(page.locator("[data-sealed-fan]")).toHaveCount(COUNT - 2);
-    await expect(gridFaces(page)).toHaveCount(COUNT);
+    expect(sample.revealedCount).toBe(2);
+    expect(sample.fanCount).toBe(COUNT - 2);
+    expect(sample.revealedFromSlot).toBeGreaterThan(12);
+    expect(sample.fromOrigin).toBeLessThan(2);
+    expect(sample.fromSlot).toBeGreaterThan(12);
+    expect(sample.delay).toBeCloseTo(0);
+    expect(sample.nextDelay - sample.delay).toBeCloseTo(60);
+    await expect.poll(() => faceGeometry(page)).toEqual(Array(COUNT).fill(true));
     await expect(spotlight(page)).toHaveCount(0);
 
     await page.getByRole("button", { name: "Next pack" }).click();
