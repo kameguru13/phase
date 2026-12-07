@@ -1063,6 +1063,18 @@ function BetweenGamesView({
 
   // Sideboard editing (reuse deck from submitted or current mainDeck)
   if (sideboardPrompt && view && intergameWorkspace) {
+    const promptKey = intergamePromptKey({ sideboardPrompt, playDrawPrompt });
+    const readLatestWorkspace = (): WorkspaceOrderingSnapshot | undefined => {
+      const state = useMultiplayerDraftStore.getState();
+      if (draftPodScreen(state) !== "betweenGames" || intergamePromptKey(state) !== promptKey
+        || state.sideboardSubmitted || !state.view || !state.intergameWorkspaceState) return undefined;
+      return {
+        pool: state.view.pool,
+        groups: state.view.pool_groups,
+        workspace: state.intergameWorkspaceState,
+        locked: false,
+      };
+    };
     const timerSec = timerRemainingMs != null ? Math.ceil(timerRemainingMs / 1000) : null;
 
     return (
@@ -1086,12 +1098,14 @@ function BetweenGamesView({
         </p>
         <div className={tabletLayout ? "min-h-0 flex-1 overflow-hidden" : undefined}>
           <LimitedDeckBuilder
+            key={promptKey}
             local={{
               view,
               workspace: intergameWorkspace,
               preferences: workspacePreferences,
               interactionLocked: false,
               capabilities: { kind: "fixed-pool" },
+              readLatestWorkspace,
               onWorkspaceChange: setIntergameWorkspaceState,
               onPreferencesChange: handlePreferencesChange,
               onSubmitDeck: (_commanders) => {

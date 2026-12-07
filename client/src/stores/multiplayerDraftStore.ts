@@ -526,7 +526,7 @@ interface MultiplayerDraftActions {
   addBasicLand: (name: string) => void;
   removeBasicLand: (name: string) => void;
   retryWorkspaceSync: () => Promise<void>;
-  setIntergameWorkspaceState: (next: DraftWorkspaceState) => void;
+  setIntergameWorkspaceState: (next: DraftWorkspaceState) => boolean;
   /** Both: submit the built deck. */
   submitDeck: (commanders?: string[], companion?: string | null) => Promise<void>;
   /** Host: kick a player from the pod. */
@@ -3247,10 +3247,10 @@ export const useMultiplayerDraftStore = create<
 
   setIntergameWorkspaceState: (next) => {
     const state = get();
-    if (draftPodScreen(state) !== "betweenGames" || !state.view || !state.intergameWorkspaceState) return;
+    if (draftPodScreen(state) !== "betweenGames" || !state.view || !state.intergameWorkspaceState) return false;
     const workspace = reconcileWorkspaceState(next, state.view.pool);
-    if (workspace === state.intergameWorkspaceState) return;
-    set({ intergameWorkspaceState: workspace });
+    if (workspace !== state.intergameWorkspaceState) set({ intergameWorkspaceState: workspace });
+    return true;
   },
 
   submitDeck: async (commanders = [], companion = null) => {
