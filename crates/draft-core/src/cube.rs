@@ -1,6 +1,7 @@
 use rand::seq::SliceRandom;
 use serde::Serialize;
 
+use engine::analysis::limited::is_limited_removal;
 use engine::database::CardDatabase;
 use engine::parser::oracle::draft_effect_from_oracle_text;
 use engine::types::card::CardFace;
@@ -114,8 +115,15 @@ pub fn cube_cards_from_entries(
             continue;
         };
 
+        let limited_removal =
+            is_limited_removal(db, face.scryfall_oracle_id.as_deref(), &face.name);
         for copy in 0..entry.count {
-            cards.push(card_instance_from_face(face, cards.len(), copy));
+            cards.push(card_instance_from_face(
+                face,
+                cards.len(),
+                copy,
+                limited_removal,
+            ));
         }
     }
 
@@ -152,7 +160,12 @@ pub fn resolve_addable_cards(
     }
 }
 
-fn card_instance_from_face(face: &CardFace, index: usize, copy: u32) -> DraftCardInstance {
+fn card_instance_from_face(
+    face: &CardFace,
+    index: usize,
+    copy: u32,
+    limited_removal: Option<bool>,
+) -> DraftCardInstance {
     DraftCardInstance {
         instance_id: format!("cube-source-{index}-{copy}"),
         name: face.name.clone(),
@@ -163,6 +176,7 @@ fn card_instance_from_face(face: &CardFace, index: usize, copy: u32) -> DraftCar
         colors: face.color_identity.iter().map(mana_color_letter).collect(),
         cmc: face.mana_cost.mana_value().min(u32::from(u8::MAX)) as u8,
         type_line: type_line(face),
+        limited_removal,
         draft_effect: face
             .oracle_text
             .as_deref()
@@ -303,6 +317,25 @@ mod tests {
     }
 
     #[test]
+    fn cube_materializes_classification_for_every_copy_of_an_adventure_card() {
+        let db = CardDatabase::from_integration_fixture_cached().unwrap();
+        let entries = parse_cube_list(
+            "2 Murderous Rider
+1 Giant Growth
+",
+        )
+        .unwrap();
+        let cards = cube_cards_from_entries(&entries, &db).unwrap();
+        assert_eq!(
+            cards
+                .iter()
+                .map(|card| card.limited_removal)
+                .collect::<Vec<_>>(),
+            [Some(true), Some(true), Some(false)],
+        );
+    }
+
+    #[test]
     fn cube_pack_source_deals_without_replacement() {
         let cards: Vec<DraftCardInstance> = (0..8)
             .map(|i| DraftCardInstance {
@@ -315,6 +348,7 @@ mod tests {
                 colors: Vec::new(),
                 cmc: 0,
                 type_line: String::new(),
+                limited_removal: None,
                 draft_effect: None,
             })
             .collect();

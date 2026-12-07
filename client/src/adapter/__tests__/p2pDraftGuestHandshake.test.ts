@@ -931,8 +931,8 @@ describe("P2P draft guest handshake attempts", () => {
     },
   );
 
-  it.each([DRAFT_PROTOCOL_VERSION, 33])(
-    "admits an opened printing only after the draft v%s handshake",
+  it.each([DRAFT_PROTOCOL_VERSION, 34, 33])(
+    "admits an opened printing and removal classification only after the draft v%s handshake",
     async (version) => {
       const events: DraftGuestEvent[] = [];
       const guest = new P2PDraftGuest(
@@ -952,7 +952,7 @@ describe("P2P draft guest handshake attempts", () => {
       const card = {
         instance_id: "DMR-2-0-0", name: "Tormod's Crypt", set_code: "DMR",
         collector_number: "388", rarity: "uncommon", colors: [], cmc: 0,
-        type_line: "Artifact", printing,
+        type_line: "Artifact", printing, limited_removal: false,
       };
 
       const handshake = privateGuest.handshakeOn({} as never, undefined, true);
@@ -962,12 +962,12 @@ describe("P2P draft guest handshake attempts", () => {
       );
       sessionState.sessions[0]!.handler!({
         ...reconnectAck,
-        // v33 is the deployed draft protocol before opened printing provenance.
+        // v34 carries printing provenance and predates the removal classification.
         draftProtocolVersion: version,
         view: { ...reconnectAck.view, pool: [card] },
       });
 
-      if (version === 33) {
+      if (version !== DRAFT_PROTOCOL_VERSION) {
         await expect(handshake).rejects.toThrow("Draft protocol mismatch");
         expect(events).toContainEqual(expect.objectContaining({
           type: "reconnectFailed",
@@ -984,7 +984,7 @@ describe("P2P draft guest handshake attempts", () => {
     },
   );
 
-  it("refuses a v33 guest before admitting it to the current host", async () => {
+  it("refuses a v34 guest before admitting it to the current host", async () => {
     const host = new P2PDraftHost(
       {} as never, () => () => {}, {} as never, "Premier", 8, "Host", "Swiss", "Casual",
     );
@@ -995,7 +995,7 @@ describe("P2P draft guest handshake attempts", () => {
     const admit = vi.spyOn(privateHost, "handleNewGuest").mockResolvedValue(undefined);
     privateHost.handleNewConnection({});
     const old = sessionState.sessions[0]!;
-    old.handler!({ type: "draft_join", draftProtocolVersion: 33, displayName: "Old guest" });
+    old.handler!({ type: "draft_join", draftProtocolVersion: 34, displayName: "Old guest" });
     await vi.waitFor(() => expect(old.close).toHaveBeenCalledOnce());
     expect(old.send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       type: "draft_reconnect_rejected", kind: "ProtocolMismatch",

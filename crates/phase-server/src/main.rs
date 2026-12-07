@@ -19074,6 +19074,7 @@ mod draft_socket_authority_tests {
                 colors: vec!["B".into()],
                 cmc: 2,
                 type_line: "Creature — Zombie".into(),
+                limited_removal: None,
                 draft_effect: None,
             };
             {
@@ -19093,6 +19094,7 @@ mod draft_socket_authority_tests {
                     colors: vec!["B".into()],
                     cmc: 1,
                     type_line: "Creature — Rat".into(),
+                    limited_removal: None,
                     draft_effect: None,
                 };
                 core.pools[1] = vec![
@@ -23152,6 +23154,7 @@ mod issue_4548_full_create_tests {
                 colors: Vec::new(),
                 cmc: 1,
                 type_line: "Creature".into(),
+                limited_removal: None,
                 draft_effect: None,
             })
             .collect();
@@ -26890,7 +26893,8 @@ mod game_submission_tests {
                 full_key,
             };
 
-            let previous = PROTOCOL_VERSION - 1;
+            // Full v478 predates the Limited removal field on draft card instances.
+            let previous = 478;
             let (mut outdated, _) = tokio_tungstenite::connect_async(&url).await.expect("connect");
             assert!(matches!(
                 recv_server_message(&mut outdated).await,

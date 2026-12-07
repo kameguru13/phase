@@ -3,6 +3,8 @@ use std::path::Path;
 
 use serde::Deserialize;
 
+use engine::analysis::limited::is_limited_removal;
+use engine::database::CardDatabase;
 use engine::parser::oracle::draft_effect_from_oracle_text;
 use engine::types::card_printing::FinishResolutionInput;
 
@@ -112,6 +114,8 @@ struct MtgjsonBoosterVariant {
 struct MtgjsonCard {
     uuid: String,
     name: String,
+    #[serde(default)]
+    identifiers: MtgjsonIdentifiers,
     rarity: String,
     number: String,
     finishes: Option<Vec<String>>,
@@ -133,6 +137,34 @@ struct MtgjsonCard {
     type_line: String,
     #[serde(default)]
     text: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MtgjsonIdentifiers {
+    scryfall_oracle_id: Option<String>,
+}
+
+#[derive(Default)]
+struct RemovalClassifications<'a> {
+    db: Option<&'a CardDatabase>,
+    by_uuid: HashMap<&'a str, Option<bool>>,
+}
+
+impl<'a> RemovalClassifications<'a> {
+    fn for_card(&mut self, card: &'a MtgjsonCard) -> Option<bool> {
+        let db = self.db?;
+        *self.by_uuid.entry(&card.uuid).or_insert_with(|| {
+            let result = is_limited_removal(db, card.identifiers.scryfall_oracle_id.as_deref(), &card.name);
+            if result.is_none() {
+                eprintln!(
+                    "Warning: Limited removal unclassified for {} ({} {}, UUID {}): unresolved or ambiguous card identity",
+                    card.name, card.set_code, card.number, card.uuid,
+                );
+            }
+            result
+        })
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -176,16 +208,21 @@ fn build_card_index(sets: &[MtgjsonSetData]) -> HashMap<&str, &MtgjsonCard> {
 pub fn extract_set_pool(json_content: &str) -> Result<Option<LimitedSetPool>, ExtractionError> {
     let file: MtgjsonSetFile = serde_json::from_str(json_content)?;
     let card_index = build_card_index(std::slice::from_ref(&file.data));
-    Ok(extract_set_pool_indexed(&file.data, &card_index))
+    Ok(extract_set_pool_indexed(
+        &file.data,
+        &card_index,
+        &mut RemovalClassifications::default(),
+    ))
 }
 
 /// Extract a [`LimitedSetPool`] from one set's parsed data, resolving sheet UUIDs
 /// against `card_index` (which may span multiple sets). Returns `None` if the set
 /// has no draftable booster config (`play`/`draft`/`default`). `prints` and
 /// `basic_lands` stay set-local — they describe *this* set's print run, not the corpus.
-fn extract_set_pool_indexed(
+fn extract_set_pool_indexed<'a>(
     data: &MtgjsonSetData,
-    card_index: &HashMap<&str, &MtgjsonCard>,
+    card_index: &HashMap<&str, &'a MtgjsonCard>,
+    classifications: &mut RemovalClassifications<'a>,
 ) -> Option<LimitedSetPool> {
     let booster = data.booster.as_ref().and_then(MtgjsonBooster::draftable)?;
 
@@ -218,6 +255,7 @@ fn extract_set_pool_indexed(
                     colors: card.colors.clone(),
                     cmc: card.mana_value as u8,
                     type_line: card.type_line.clone(),
+                    limited_removal: classifications.for_card(card),
                     draft_effect: card.text.as_deref().and_then(draft_effect_from_oracle_text),
                 });
             } else {
@@ -345,6 +383,7 @@ fn extract_set_pool_indexed(
 /// resolve as long as those sets' files are present in `sets_dir`.
 pub fn extract_all_set_pools(
     sets_dir: &Path,
+    card_db: Option<&CardDatabase>,
 ) -> Result<BTreeMap<String, LimitedSetPool>, ExtractionError> {
     let read_dir = std::fs::read_dir(sets_dir)
         .map_err(|e| ExtractionError::Other(format!("cannot read directory: {e}")))?;
@@ -398,11 +437,15 @@ pub fn extract_all_set_pools(
     }
 
     let card_index = build_card_index(&datas);
+    let mut classifications = RemovalClassifications {
+        db: card_db,
+        ..Default::default()
+    };
 
     // Pass 2: extract a pool from each set whose booster has a `play` config.
     let mut pools = BTreeMap::new();
     for data in &datas {
-        if let Some(pool) = extract_set_pool_indexed(data, &card_index) {
+        if let Some(pool) = extract_set_pool_indexed(data, &card_index, &mut classifications) {
             eprintln!(
                 "  -> {} ({}) — {} sheets, {} prints",
                 pool.name,
@@ -834,6 +877,7 @@ mod tests {
 
         let pools = extract_all_set_pools(
             &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/mtgjson/sets"),
+            None,
         )
         .unwrap();
         let generate = |source: &PackGenerator, seed| {
@@ -939,6 +983,7 @@ mod tests {
         let original = extract_set_pool_indexed(
             &isd.data,
             &build_card_index(std::slice::from_ref(&isd.data)),
+            &mut RemovalClassifications::default(),
         )
         .unwrap();
         let original = PackGenerator::new(original);
@@ -965,6 +1010,7 @@ mod tests {
         let depleted = extract_set_pool_indexed(
             &isd.data,
             &build_card_index(std::slice::from_ref(&isd.data)),
+            &mut RemovalClassifications::default(),
         )
         .unwrap();
         assert!(depleted.sheets["foil"].cards.is_empty());
@@ -988,9 +1034,101 @@ mod tests {
     }
 
     #[test]
+    fn classified_supplemental_sheet_round_trips_into_opened_instances() {
+        use crate::pack_generator::PackGenerator;
+        use crate::pack_source::PackSource;
+        use crate::types::DraftCardInstance;
+        use rand::SeedableRng;
+        use rand_chacha::ChaCha8Rng;
+        use serde_json::json;
+
+        let db = CardDatabase::from_integration_fixture_cached().unwrap();
+        let rider = db.get_face_by_name("Murderous Rider").unwrap();
+        let dir = scratch_dir("classified");
+        let host = json!({"data": {
+            "code": "TST", "name": "Host set",
+            "booster": {"play": {
+                "sheets": {
+                    "adventure": {"cards": {"rider": 1}, "totalWeight": 1},
+                    "mysticalArchive": {"cards": {"0590be09-b330-5ebe-b4bb-4fa5d2b3906d": 1}, "totalWeight": 1},
+                    "common": {"cards": {"growth": 1}, "totalWeight": 1},
+                    "unclassified": {"cards": {"unknown": 1}, "totalWeight": 1}
+                },
+                "boosters": [{"contents": {"adventure": 1, "mysticalArchive": 1, "common": 1, "unclassified": 1}, "weight": 1}],
+                "boostersTotalWeight": 1
+            }},
+            "cards": [
+                {"uuid": "growth", "name": "Giant Growth", "rarity": "common", "number": "1", "setCode": "TST"},
+                {"uuid": "unknown", "name": "Unknown Test Printing", "rarity": "common", "number": "2", "setCode": "TST"}
+            ]
+        }});
+        let supplement = json!({"data": {
+            "code": "ELD", "name": "Throne of Eldraine",
+            "cards": [{
+                "uuid": "rider", "name": "Murderous Rider // Swift End", "rarity": "rare",
+                "number": "97", "setCode": "ELD",
+                "identifiers": {"scryfallOracleId": rider.scryfall_oracle_id.as_deref().unwrap()}
+            }]
+        }});
+        let archive = json!({"data": {
+            "code": "STA", "name": "Strixhaven Mystical Archive",
+            "cards": [{
+                "uuid": "0590be09-b330-5ebe-b4bb-4fa5d2b3906d", "name": "Swords to Plowshares",
+                "rarity": "rare", "number": "10", "setCode": "STA",
+                "identifiers": {"scryfallOracleId": "b1544f21-7e98-461b-aed5-e748b0168c52"}
+            }]
+        }});
+        write_file(&dir, "tst.json", &host.to_string());
+        write_file(&dir, "eld.json", &supplement.to_string());
+        write_file(&dir, "sta.json", &archive.to_string());
+        let pools = extract_all_set_pools(&dir, Some(&db)).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+
+        let serialized = serde_json::to_value(&pools["tst"]).unwrap();
+        let reread: LimitedSetPool = serde_json::from_value(serialized.clone()).unwrap();
+        assert_eq!(
+            reread.sheets["adventure"].cards[0].limited_removal,
+            Some(true)
+        );
+        assert_eq!(
+            reread.sheets["common"].cards[0].limited_removal,
+            Some(false)
+        );
+        let legacy_row = &serialized["sheets"]["unclassified"]["cards"][0];
+        assert!(legacy_row.get("limited_removal").is_none());
+        let legacy: SheetCard = serde_json::from_value(legacy_row.clone()).unwrap();
+        assert_eq!(legacy.limited_removal, None);
+
+        let pack =
+            PackGenerator::new(reread).generate_pack(&mut ChaCha8Rng::seed_from_u64(7), 0, 0);
+        let cards: Vec<DraftCardInstance> =
+            serde_json::from_str(&serde_json::to_string(&pack.0).unwrap()).unwrap();
+        assert_eq!(cards.len(), 4);
+        let adventure = cards.iter().find(|card| card.set_code == "ELD").unwrap();
+        assert_eq!(adventure.limited_removal, Some(true));
+        let supplemental = cards.iter().find(|card| card.set_code == "STA").unwrap();
+        assert_eq!(supplemental.collector_number, "10");
+        assert_eq!(supplemental.limited_removal, Some(true));
+        let pump = cards
+            .iter()
+            .find(|card| card.name == "Giant Growth")
+            .unwrap();
+        assert_eq!(pump.limited_removal, Some(false));
+        let legacy_card = cards
+            .iter()
+            .find(|card| card.name == "Unknown Test Printing")
+            .unwrap();
+        assert_eq!(legacy_card.limited_removal, None);
+        assert!(serde_json::to_value(legacy_card)
+            .unwrap()
+            .get("limited_removal")
+            .is_none());
+    }
+
+    #[test]
     fn all_pools_empty_dir_is_ok_and_empty() {
         let dir = scratch_dir("empty");
-        let pools = extract_all_set_pools(&dir).unwrap();
+        let pools = extract_all_set_pools(&dir, None).unwrap();
         assert!(pools.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1002,7 +1140,7 @@ mod tests {
         write_file(&dir, "prm.json", &minimal_set_without_booster());
         write_file(&dir, "README.txt", "not a set file");
 
-        let pools = extract_all_set_pools(&dir).unwrap();
+        let pools = extract_all_set_pools(&dir, None).unwrap();
 
         // Only the set with a `booster.play` config yields a pool; the
         // boosterless set and the non-`.json` file are skipped.
@@ -1019,7 +1157,7 @@ mod tests {
         write_file(&dir, "bad1.json", "{ not valid json");
         write_file(&dir, "bad2.json", r#"{"data": 123}"#);
 
-        let err = extract_all_set_pools(&dir).unwrap_err();
+        let err = extract_all_set_pools(&dir, None).unwrap_err();
         let msg = err.to_string();
 
         // Both bad files are named in a single aggregated error rather than the
@@ -1033,6 +1171,6 @@ mod tests {
     fn all_pools_missing_directory_is_err() {
         let missing = std::env::temp_dir().join("phase_draft_core_missing_dir_xyz");
         let _ = std::fs::remove_dir_all(&missing);
-        assert!(extract_all_set_pools(&missing).is_err());
+        assert!(extract_all_set_pools(&missing, None).is_err());
     }
 }

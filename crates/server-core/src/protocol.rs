@@ -3555,6 +3555,7 @@ mod tests {
 
         let view = deckbuilding_draft_view();
         let view_json = serde_json::to_string(&view).unwrap();
+        assert!(view_json.contains(r#""limited_removal":false"#));
         let prompt = DraftPromptId {
             session_id: DraftSessionId("session".to_string()),
             seat: 1,
@@ -3670,6 +3671,7 @@ mod tests {
             colors: vec!["W".to_string()],
             cmc: 1,
             type_line: "Creature — Test".to_string(),
+            limited_removal: None,
             draft_effect: None,
         };
         let second_pull = DraftCardInstance {
@@ -3685,6 +3687,7 @@ mod tests {
             colors: Vec::new(),
             cmc: 0,
             type_line: "Artifact".to_string(),
+            limited_removal: Some(false),
             draft_effect: None,
         };
         let pool = vec![first_pull.clone(), second_pull.clone()];

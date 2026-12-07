@@ -765,6 +765,7 @@ mod tests {
             colors: colors.iter().map(|s| s.to_string()).collect(),
             cmc,
             type_line: type_line.to_string(),
+            limited_removal: None,
             draft_effect: None,
         }
     }

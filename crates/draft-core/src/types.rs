@@ -1342,6 +1342,9 @@ pub struct DraftCardInstance {
     /// Full type line, e.g. "Creature — Human Wizard". Populated at pack generation from set pool data.
     #[serde(default)]
     pub type_line: String,
+    /// Engine classification for Limited deck building, when available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limited_removal: Option<bool>,
     /// Draft-time effect parsed from the card's Oracle text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub draft_effect: Option<DraftEffect>,

@@ -4291,6 +4291,7 @@ mod llm_draft_resolution_tests {
                     colors: Vec::new(),
                     cmc: 1,
                     type_line: String::new(),
+                    limited_removal: None,
                     draft_effect: None,
                 })
                 .collect();
@@ -4830,6 +4831,7 @@ mod create_multiplayer_draft_tests {
             colors: vec![color.to_string()],
             cmc: 1,
             type_line: "Creature".to_string(),
+            limited_removal: None,
             draft_effect: None,
         }
     }
@@ -4974,6 +4976,7 @@ mod create_multiplayer_draft_tests {
                             (Some(_), true) => "Creature — Fixture".to_string(),
                             (Some(_), false) => "Instant".to_string(),
                         },
+                        limited_removal: None,
                         draft_effect: None,
                     }
                 })
@@ -6849,6 +6852,7 @@ mod create_multiplayer_draft_tests {
                     colors: Vec::new(),
                     cmc: 0,
                     type_line: String::new(),
+                    limited_removal: None,
                     draft_effect: None,
                 })
                 .collect();
@@ -7352,6 +7356,7 @@ mod create_multiplayer_draft_tests {
                 _ => "Creature — Zombie",
             }
             .into(),
+            limited_removal: None,
             draft_effect: None,
         };
         let ordinary = physical("ordinary", CORPSE, "ISD", "126");
@@ -7506,6 +7511,7 @@ mod create_multiplayer_draft_tests {
                 colors: vec![],
                 cmc: 5,
                 type_line: "Legendary Creature — Shapeshifter".into(),
+                limited_removal: None,
                 draft_effect: None,
             });
         });
@@ -7955,6 +7961,7 @@ mod create_multiplayer_draft_tests {
                 } else {
                     "Creature — Human".to_string()
                 },
+                limited_removal: None,
                 draft_effect: None,
             })
             .collect()
@@ -8137,6 +8144,7 @@ mod create_multiplayer_draft_tests {
                 colors: vec!["B".to_string()],
                 cmc: 1,
                 type_line: "Sorcery".to_string(),
+                limited_removal: None,
                 draft_effect: None,
             },
         );
@@ -8414,6 +8422,7 @@ mod local_fifo_runtime_tests {
                     colors: Vec::new(),
                     cmc: 4,
                     type_line: "Artifact Creature — Construct".to_string(),
+                    limited_removal: None,
                     draft_effect: Some(DraftEffect::AdditionalPick),
                 };
             }
@@ -9349,6 +9358,7 @@ mod local_fifo_runtime_tests {
                                 colors: vec!["B".into()],
                                 cmc: 2,
                                 type_line: "Creature — Zombie".into(),
+                                limited_removal: None,
                                 draft_effect: None,
                             }
                         })
@@ -9559,6 +9569,7 @@ mod local_fifo_runtime_tests {
                 colors: Vec::new(),
                 cmc: 0,
                 type_line: String::new(),
+                limited_removal: None,
                 draft_effect: None,
             })
             .collect();

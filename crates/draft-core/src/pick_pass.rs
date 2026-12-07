@@ -782,6 +782,7 @@ mod tests {
             colors: Vec::new(),
             cmc: 4,
             type_line: "Artifact Creature — Construct".to_string(),
+            limited_removal: None,
             draft_effect: Some(engine::types::card::DraftEffect::AdditionalPick),
         };
         session.pools[0].push(effect_card.clone());

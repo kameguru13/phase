@@ -1,0 +1,8 @@
+{
+  "surfaces": [
+    "draft",
+    "full",
+    "wire"
+  ],
+  "reason": "Draft card instances carry the Limited removal classification"
+}

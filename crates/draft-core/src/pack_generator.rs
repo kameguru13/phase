@@ -330,6 +330,7 @@ impl PackSource for PackGenerator {
                 colors: card.colors.clone(),
                 cmc: card.cmc,
                 type_line: card.type_line.clone(),
+                limited_removal: card.limited_removal,
                 draft_effect: card.draft_effect,
             })
             .collect();
@@ -471,6 +472,7 @@ mod tests {
                 colors: Vec::new(),
                 cmc: 0,
                 type_line: String::new(),
+                limited_removal: None,
                 draft_effect: None,
             })
             .collect()
@@ -1083,6 +1085,7 @@ mod tests {
                     colors: vec![],
                     cmc: 0,
                     type_line: String::new(),
+                    limited_removal: None,
                     draft_effect: None,
                 },
                 SheetCard {
@@ -1095,6 +1098,7 @@ mod tests {
                     colors: vec![],
                     cmc: 0,
                     type_line: String::new(),
+                    limited_removal: None,
                     draft_effect: None,
                 },
             ],
@@ -1120,6 +1124,7 @@ mod tests {
                 colors: vec![],
                 cmc: 0,
                 type_line: String::new(),
+                limited_removal: None,
                 draft_effect: None,
             }],
             total_weight: 1,
@@ -1143,6 +1148,7 @@ mod tests {
             colors: vec![],
             cmc: 0,
             type_line: String::new(),
+            limited_removal: None,
             draft_effect: None,
         };
 

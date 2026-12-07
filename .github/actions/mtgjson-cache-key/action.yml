@@ -12,7 +12,7 @@ outputs:
     description: >
       Cache-key suffix for the generated draft-pools.json — the MTGJSON data
       version plus a hash of the sources and gating config that define the
-      output.
+      output. Consumers append the digest of the generated card-data export.
     value: ${{ steps.pools.outputs.suffix }}
 
 runs:
@@ -57,29 +57,29 @@ runs:
       shell: bash
       env:
         MTGJSON_SUFFIX: ${{ steps.probe.outputs.suffix }}
-      # draft-pools.json is a pure function of four inputs, and all four are in
-      # this suffix so a restored pool is current by construction:
+      # This suffix covers the inputs available before card-data generation.
+      # Deploy and release append the final card-data digest at cache lookup.
       #
       #   1. the MTGJSON per-set files      → MTGJSON_SUFFIX (above)
       #   2. the draft-core crate           → src_hash
-      #   3. engine's catalog, gating and finish resolver  → src_hash
+      #   3. engine catalog, gating, finish and removal classification → src_hash
       #   4. GATED_SETS (+ its as-of date)  → gate
       #
-      # Include engine inputs used for set admission and foil resolution.
       run: |
         set -euo pipefail
         paths=(
           crates/draft-core
+          crates/engine/src/analysis/limited.rs
+          crates/engine/src/analysis/deck_signals/ability_chain.rs
+          crates/engine/src/database/card_db.rs
           crates/engine/src/database/set_catalog.rs
           crates/engine/src/database/set_gating.rs
           crates/engine/src/types/card_printing.rs
+          crates/phase-ast/src/types/ability.rs
+          crates/phase-ast/src/types/card_type.rs
         )
-        # Validate each path INDEPENDENTLY. A combined emptiness check only
-        # catches total loss: `crates/draft-core` alone matches 13 tracked
-        # files, so renaming either single-file engine path would leave the
-        # combined output non-empty, pass the guard, and silently drop that
-        # file from the hash — the key would then stop rolling on its content
-        # for good, which is the exact staleness this guard exists to prevent.
+        # Validate each path independently so a rename cannot silently remove
+        # an input from the key.
         for p in "${paths[@]}"; do
           if [ -z "$(git ls-files -s "$p")" ]; then
             echo "::error::draft-pool source path '$p' matched no tracked files — update .github/actions/mtgjson-cache-key"

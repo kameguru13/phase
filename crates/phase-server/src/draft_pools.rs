@@ -346,6 +346,7 @@ mod tests {
             colors: vec![],
             cmc: 0,
             type_line: String::new(),
+            limited_removal: None,
             draft_effect: None,
         }
     }

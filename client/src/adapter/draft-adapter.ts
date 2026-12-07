@@ -32,6 +32,7 @@ export interface DraftCardInstance {
   colors: string[];
   cmc: number;
   type_line: string;
+  limited_removal?: boolean;
   draft_effect?: "additional_pick";
 }
 

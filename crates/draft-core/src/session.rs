@@ -3244,6 +3244,7 @@ mod tests {
                         colors: Vec::new(),
                         cmc: 0,
                         type_line: String::new(),
+                        limited_removal: None,
                         draft_effect: None,
                     })
                     .collect(),
@@ -3957,6 +3958,7 @@ mod tests {
                 colors: Vec::new(),
                 cmc: 0,
                 type_line: String::new(),
+                limited_removal: None,
                 draft_effect: None,
             })
             .collect();
@@ -3997,6 +3999,7 @@ mod tests {
                 colors: Vec::new(),
                 cmc: 0,
                 type_line: String::new(),
+                limited_removal: None,
                 draft_effect: None,
             })
             .collect();
@@ -4060,6 +4063,7 @@ mod tests {
                 colors: Vec::new(),
                 cmc: 0,
                 type_line: String::new(),
+                limited_removal: None,
                 draft_effect: None,
             })
             .collect();
@@ -4103,6 +4107,7 @@ mod tests {
                     colors: Vec::new(),
                     cmc: 0,
                     type_line: String::new(),
+                    limited_removal: None,
                     draft_effect: None,
                 })
                 .collect();
@@ -4192,6 +4197,7 @@ mod tests {
                 colors: Vec::new(),
                 cmc: 0,
                 type_line: String::new(),
+                limited_removal: None,
                 draft_effect: None,
             })
             .collect();
@@ -4300,6 +4306,7 @@ mod tests {
                     colors: Vec::new(),
                     cmc: 0,
                     type_line: String::new(),
+                    limited_removal: None,
                     draft_effect: None,
                 })
                 .collect();
@@ -4400,6 +4407,7 @@ mod tests {
                     colors: Vec::new(),
                     cmc: 0,
                     type_line: String::new(),
+                    limited_removal: None,
                     draft_effect: None,
                 })
                 .collect();
@@ -6122,6 +6130,7 @@ mod tests {
                 colors: Vec::new(),
                 cmc: 0,
                 type_line: String::new(),
+                limited_removal: None,
                 draft_effect: None,
             })
             .collect();
@@ -6452,6 +6461,7 @@ mod tests {
                 colors: Vec::new(),
                 cmc: 0,
                 type_line: String::new(),
+                limited_removal: None,
                 draft_effect: None,
             })
             .collect();

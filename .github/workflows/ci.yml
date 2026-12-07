@@ -640,6 +640,15 @@ jobs:
         if: steps.gates-cache.outputs.cache-hit != 'true'
         run: cargo run --profile tool --features cli --bin card-data-validate -- data/card-data.json
 
+      - name: Upload card-data export for draft pools
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: draft-pool-card-data
+          path: data/card-data.json
+          if-no-files-found: error
+          retention-days: 1
+
       - name: Draw replacement corpus freeze (Plan 03 / CR 121.2)
         # Every `ReplacementEvent::Draw` definition must declare whether it
         # modifies the draw *instruction* count (CR 121.2a) or replaces one
@@ -884,10 +893,11 @@ jobs:
     # cannot take `--features cli` — it always needs its own `[tool, default]`
     # engine fingerprint, distinct from the `[tool, cli]` build every other
     # card-data tool shares. Keeping it inline forced a second full engine
-    # compile onto card-data-gate's critical path; here it runs in parallel.
+    # compile inside card-data-gate. This job consumes its generated export.
     # Its output (draft-pools.json) is not consumed by ci.yml — this is a
     # main-only smoke test that draft-pool-gen still compiles and runs.
     name: Draft pools (smoke)
+    needs: card-data-gate
     runs-on: ubuntu-latest
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     timeout-minutes: 20
@@ -930,11 +940,17 @@ jobs:
       - name: Download draft set data
         run: ./scripts/fetch-draft-sets.sh
 
+      - name: Download card-data export
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: draft-pool-card-data
+          path: data
+
       - name: Generate draft pools
         # Profile `tool`, not `release`: release is the WASM-size profile
         # (lto + codegen-units=1), the slowest compile in the repo, for a
         # one-shot JSON transform.
-        run: cargo run --profile tool --bin draft-pool-gen -- data/mtgjson/sets data/draft-pools.json
+        run: cargo run --profile tool --bin draft-pool-gen -- data/mtgjson/sets data/draft-pools.json --card-data data/card-data.json
 
   wasm-check:
     name: WASM compile check

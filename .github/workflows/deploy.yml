@@ -230,7 +230,8 @@ jobs:
         # Paired with the MTGJSON cache: same `mtgjson-` prefix (so
         # /clear-caches mtgjson sweeps both) and a suffix built from the same
         # published-data version — see the mtgjson-cache-key action, which is
-        # the single authority for both keys.
+        # the shared source for the MTGJSON and source-code suffixes. The
+        # generated card-data digest keys the exact classification input.
         #
         # A separate entry rather than folding draft-pools.json into the
         # `data/mtgjson` path above, because actions/cache writes only on a key
@@ -243,7 +244,7 @@ jobs:
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: client/public/draft-pools.json
-          key: mtgjson-draft-pools-${{ steps.mtgjson-key.outputs.draft_pools_suffix }}
+          key: mtgjson-draft-pools-${{ steps.mtgjson-key.outputs.draft_pools_suffix }}-${{ hashFiles('client/public/card-data.json') }}
 
       - name: Generate draft pools
         # ~2s of extraction behind a ~5m30s compile of engine + draft-core:
@@ -263,7 +264,7 @@ jobs:
           if [ -f client/public/draft-pools.json ]; then
             echo "draft-pools.json restored from cache — skipping draft-pool-gen"
           else
-            cargo run --profile tool --bin draft-pool-gen
+            cargo run --profile tool --bin draft-pool-gen -- --card-data client/public/card-data.json
           fi
 
       - name: Save draft pools
@@ -280,7 +281,7 @@ jobs:
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: client/public/draft-pools.json
-          key: mtgjson-draft-pools-${{ steps.mtgjson-key.outputs.draft_pools_suffix }}
+          key: mtgjson-draft-pools-${{ steps.mtgjson-key.outputs.draft_pools_suffix }}-${{ hashFiles('client/public/card-data.json') }}
 
       - name: Validate card-data against engine schema
         # Deploy gate — parse the freshly produced card-data through the same

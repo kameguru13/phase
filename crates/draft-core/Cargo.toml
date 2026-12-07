@@ -18,3 +18,4 @@ name = "draft-pool-gen"
 path = "src/bin/draft_pool_gen.rs"
 
 [dev-dependencies]
+engine = { path = "../engine", package = "phase-engine", features = ["test-support"] }
