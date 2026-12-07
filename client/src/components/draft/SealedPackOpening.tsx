@@ -23,6 +23,7 @@ const PACK_ORIGIN = { top: PACK_ORIGIN_Y };
 const PACK_POSITION = "absolute left-1/2 w-52 max-w-[70%] aspect-[5/7] -translate-x-1/2 -translate-y-1/2";
 const PRIMARY_BUTTON = menuButtonClass({ tone: "emerald", size: "sm", className: "max-sm:px-2.5" });
 const SECONDARY_BUTTON = menuButtonClass({ tone: "slate", size: "sm", className: "max-sm:px-2.5" });
+const REVEAL_SCROLL_QUERY = "(width < 820px)";
 
 function PullCard({ card }: { card: DraftCardInstance }) {
   const { src, isLoading, rungs, advanceFailedSource, ownerFace } = useDraftCardFace(
@@ -200,20 +201,6 @@ function GridCard({ card, stage, staggerIndex, handoff, onFanComplete }: {
   );
 }
 
-function useStageWidth(stage: RefObject<HTMLDivElement | null>, hasStage: boolean) {
-  const [width, setWidth] = useState(0);
-  useLayoutEffect(() => {
-    const element = stage.current;
-    if (!hasStage || !element) return;
-    setWidth(element.clientWidth);
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [stage, hasStage]);
-  return width;
-}
-
 function OpenedAllPacks({ packs, startPackNumber, packCount, onFinish }: {
   packs: DraftCardInstance[][];
   startPackNumber: number;
@@ -320,7 +307,6 @@ export function SealedPackOpening({ view, onComplete }: SealedPackOpeningProps) 
   const skipButton = useRef<HTMLButtonElement>(null);
   const openButton = useRef<HTMLButtonElement>(null);
   const focusCurrent = useRef(false);
-  const stageWidth = useStageWidth(stage, !openAllMode && packIndex < packs.length);
   const { phase, step, run, fanFrom, settle } = reveal;
 
   useLayoutEffect(() => {
@@ -354,6 +340,9 @@ export function SealedPackOpening({ view, onComplete }: SealedPackOpeningProps) 
 
   const open = () => {
     stage.current?.focus({ preventScroll: true });
+    if (window.matchMedia?.(REVEAL_SCROLL_QUERY).matches) {
+      stage.current?.scrollIntoView({ block: "start", behavior: reduceMotion ? "instant" : "smooth" });
+    }
     dispatch({ type: "open", reducedMotion: reduceMotion });
   };
   const advance = () => dispatch({ type: "advance", cardCount });
@@ -389,7 +378,7 @@ export function SealedPackOpening({ view, onComplete }: SealedPackOpeningProps) 
   };
 
   return (
-    <div className="mx-auto w-full max-w-6xl py-4">
+    <div className="mx-auto w-full max-w-6xl py-4 [--reveal-top:calc(4rem+env(safe-area-inset-top))] [--reveal-bottom:calc(4.75rem+env(safe-area-inset-bottom))]">
       <div className="mb-5 flex flex-col items-center gap-3 text-center">
         <div>
           <h1 className="menu-display text-3xl text-white">{t("sealedOpening.title")}</h1>
@@ -426,7 +415,7 @@ export function SealedPackOpening({ view, onComplete }: SealedPackOpeningProps) 
             role="region"
             aria-labelledby={progressId}
             onKeyDown={advanceFromBoard}
-            className="relative isolate min-h-[400px] rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-white/35"
+            className="relative isolate min-h-[400px] scroll-mt-(--reveal-top) rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-white/35"
             data-sealed-stage
           >
             <LayoutGroup key={packIndex}>
@@ -460,9 +449,11 @@ export function SealedPackOpening({ view, onComplete }: SealedPackOpeningProps) 
                 <PackTear onComplete={() => dispatch({ type: "tearDone", run, cardCount })} />
               )}
               {spotlight && (
-                <>
-                  <div className="pointer-events-none absolute inset-x-0 top-6 z-10 flex justify-center">
-                    <div className="pointer-events-auto" style={{ width: stageWidth ? Math.min(188, stageWidth * 0.53) : "min(188px, 53%)" }}>
+                // The absolute overlay leaves the reserved grid in flow. The width cap
+                // leaves 8rem for controls and 6rem for the thumbnail row and spacing.
+                <div className="pointer-events-none absolute inset-0">
+                  <div className="flex flex-col items-center gap-2 pt-6 max-[820px]:sticky max-[820px]:top-(--reveal-top)">
+                    <div className="pointer-events-auto relative z-10 w-[min(188px,53%)] max-[820px]:max-w-[max(64px,calc((100dvh-var(--reveal-top)-var(--reveal-bottom)-14rem)*488/680))] min-[820px]:absolute min-[820px]:top-6 min-[820px]:inset-x-0 min-[820px]:mx-auto">
                       <Spotlight
                         key={spotlight.instance_id}
                         card={spotlight}
@@ -471,24 +462,26 @@ export function SealedPackOpening({ view, onComplete }: SealedPackOpeningProps) 
                         onAdvance={() => { focusCurrent.current = true; advance(); }}
                       />
                     </div>
+                    <div role="group" aria-label={t("sealedOpening.pulls")} className="flex w-full justify-center gap-1.5 min-[820px]:absolute min-[820px]:inset-x-0 min-[820px]:top-72">
+                      {cards.slice(0, step).map((card) => (
+                        <motion.div
+                          key={card.instance_id}
+                          layoutId={card.instance_id}
+                          className="min-w-0 w-[min(58px,12%)]"
+                        >
+                          <PullCard card={card} />
+                        </motion.div>
+                      ))}
+                    </div>
                   </div>
-                  <div role="group" aria-label={t("sealedOpening.pulls")} className="absolute inset-x-0 top-72 flex justify-center gap-1.5">
-                    {cards.slice(0, step).map((card) => (
-                      <motion.div
-                        key={card.instance_id}
-                        layoutId={card.instance_id}
-                        className="min-w-0"
-                        style={{ width: stageWidth ? Math.min(58, stageWidth * 0.12) : "min(58px, 12%)" }}
-                      >
-                        <PullCard card={card} />
-                      </motion.div>
-                    ))}
-                  </div>
-                </>
+                </div>
               )}
             </LayoutGroup>
           </div>
-          <div className="mt-3 flex h-32 flex-col items-center justify-center gap-2 sm:h-24" data-sealed-controls>
+          <div
+            className={`mt-3 flex h-32 flex-col items-center justify-center gap-2 sm:h-24 ${phase === "tearing" || phase === "stepping" ? "max-[820px]:sticky max-[820px]:bottom-(--reveal-bottom) max-[820px]:z-20" : ""}`}
+            data-sealed-controls
+          >
             {phase === "closed" && (
               <button type="button" ref={openButton} onClick={open} className={PRIMARY_BUTTON}>
                 {t("sealedOpening.openPack")}

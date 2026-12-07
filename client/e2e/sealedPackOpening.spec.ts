@@ -12,19 +12,25 @@ const GENERATION_ORDER = [
 const REVEAL_ORDER = [1, 4, 3, 0, 2].map((index) => GENERATION_ORDER[index]);
 const COUNT = GENERATION_ORDER.length;
 const BASICS = ["Plains", "Island", "Swamp", "Mountain", "Forest"];
+const FULL_BOOSTER = [
+  ...GENERATION_ORDER,
+  ...Array.from({ length: 14 - COUNT }, (_, index) => ({
+    name: `Training Scout ${index + 1}`, rarity: "common", label: "Common",
+  })),
+];
 
-function draftPools() {
+function draftPools(cards: readonly { name: string; rarity: string }[]) {
   return {
     tst: {
       code: SET_CODE,
       name: SET_NAME,
       release_date: null,
       pack_variants: [{
-        contents: GENERATION_ORDER.map(({ name }) => ({ slot: name, count: 1, choices: [{ sheet: name, weight: 1 }] })),
+        contents: cards.map(({ name }) => ({ slot: name, count: 1, choices: [{ sheet: name, weight: 1 }] })),
         weight: 1,
       }],
       pack_variants_total_weight: 1,
-      sheets: Object.fromEntries(GENERATION_ORDER.map(({ name, rarity }, index) => [name, {
+      sheets: Object.fromEntries(cards.map(({ name, rarity }, index) => [name, {
         cards: [{ name, set_code: SET_CODE, collector_number: String(index + 1), rarity, weight: 1 }],
         total_weight: 1,
         foil: false,
@@ -36,8 +42,8 @@ function draftPools() {
   };
 }
 
-function cardDatabase() {
-  return Object.fromEntries([...GENERATION_ORDER.map(({ name }) => name), ...BASICS].map((name) => {
+function cardDatabase(cards: readonly { name: string }[]) {
+  return Object.fromEntries([...cards.map(({ name }) => name), ...BASICS].map((name) => {
     const basic = BASICS.includes(name);
     return [name.toLowerCase(), {
       name,
@@ -58,10 +64,10 @@ function cardDatabase() {
   }));
 }
 
-async function startSealed(page: Page) {
-  await page.route("**/draft-pools.json", (route) => route.fulfill({ json: draftPools() }));
+async function startSealed(page: Page, cards: readonly { name: string; rarity: string }[] = GENERATION_ORDER) {
+  await page.route("**/draft-pools.json", (route) => route.fulfill({ json: draftPools(cards) }));
   await page.route("**/scryfall-sets.json", (route) => route.fulfill({ json: {} }));
-  await page.route("**/card-data.json", (route) => route.fulfill({ json: cardDatabase() }));
+  await page.route("**/card-data.json", (route) => route.fulfill({ json: cardDatabase(cards) }));
   await page.route("https://**.scryfall.io/**", (route) => route.abort());
   await page.route("https://api.scryfall.com/**", (route) => route.abort());
   await page.goto("/draft");
@@ -94,17 +100,46 @@ function gridFaces(page: Page) {
 async function bounds(page: Page) {
   return page.locator("[data-sealed-stage], [data-sealed-controls]").evaluateAll((elements) =>
     elements.map((element) => {
+      const box = element as HTMLElement;
+      const position = box.style.position;
+      // Measure the flow footprint independently of the sticky controls' paint position.
+      if (getComputedStyle(box).position === "sticky") box.style.position = "static";
       let x = 0;
       let y = 0;
-      for (let node = element as HTMLElement | null; node; node = node.offsetParent as HTMLElement | null) {
+      for (let node: HTMLElement | null = box; node; node = node.offsetParent as HTMLElement | null) {
         x += node.offsetLeft;
         y += node.offsetTop;
       }
       const { width, height } = element.getBoundingClientRect();
+      box.style.position = position;
       return [x, y, width, height];
     }),
   );
 }
+
+test("keeps the spotlight and controls in view for a full booster on a phone", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 667 });
+  await startSealed(page, FULL_BOOSTER);
+  await page.evaluate(async () => { await document.fonts.ready; });
+  await expect(page.locator("[data-sealed-slot]")).toHaveCount(14);
+  const closed = await bounds(page);
+  const openButton = page.getByRole("button", { name: "Open pack", exact: true });
+  const nextCard = page.getByRole("button", { name: "Next card" });
+  await openButton.scrollIntoViewIfNeeded();
+  await openButton.click();
+  await expect(spotlight(page)).toHaveAccessibleName(REVEAL_ORDER[0].name);
+  await expect(spotlight(page)).toBeInViewport({ ratio: 1 });
+  await expect(nextCard).toBeInViewport({ ratio: 1 });
+  expect(await bounds(page)).toEqual(closed);
+
+  await page.evaluate(() => window.scrollBy({ top: 240, behavior: "instant" }));
+  await expect(spotlight(page)).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(spotlight(page)).toHaveAccessibleName(REVEAL_ORDER[1].name);
+  await expect(spotlight(page)).toBeInViewport({ ratio: 1 });
+  await expect(nextCard).toBeInViewport({ ratio: 1 });
+  expect(await bounds(page)).toEqual(closed);
+});
 
 async function faceGeometry(page: Page) {
   return page.locator("[data-sealed-slot]").evaluateAll((slots) =>
