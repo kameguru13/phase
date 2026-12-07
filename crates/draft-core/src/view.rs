@@ -298,6 +298,18 @@ pub enum DraftRarityGroupKind {
     RarityOther,
 }
 
+impl From<DraftRarityGroupKind> for DraftPoolGroupKind {
+    fn from(kind: DraftRarityGroupKind) -> Self {
+        match kind {
+            DraftRarityGroupKind::Mythic => Self::Mythic,
+            DraftRarityGroupKind::Rare => Self::Rare,
+            DraftRarityGroupKind::Uncommon => Self::Uncommon,
+            DraftRarityGroupKind::Common => Self::Common,
+            DraftRarityGroupKind::RarityOther => Self::RarityOther,
+        }
+    }
+}
+
 /// One distinct card and the number of copies in a pool group.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DraftPoolEntry {
@@ -788,6 +800,9 @@ pub struct DraftPlayerView {
     /// sealed events so clients can present the engine-generated pulls without
     /// reconstructing packs from a flattened pool.
     pub sealed_packs: Option<Vec<Vec<DraftCardInstance>>>,
+    /// Engine-owned rarity for each card, aligned with `sealed_packs`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sealed_pack_rarity_groups: Option<Vec<Vec<DraftRarityGroupKind>>>,
     /// Public info for all seats
     pub seats: Vec<SeatPublicView>,
     /// Cards in the booster currently being drafted (for UI progress display).
@@ -1505,7 +1520,7 @@ pub fn filter_for_player(session: &DraftSession, seat_index: u8) -> DraftPlayerV
     let current_pack = session
         .head_pack(seat_index)
         .map(|p| match &session.config.source {
-            DraftSource::Set { .. } => set_pack_in_rarity_order(&p.0),
+            DraftSource::Set { .. } => set_pack_in_rarity_order(&p.0, &RARITY_GROUP_ORDER),
             DraftSource::Cube { .. } => p.0.clone(),
         });
 
@@ -1518,7 +1533,15 @@ pub fn filter_for_player(session: &DraftSession, seat_index: u8) -> DraftPlayerV
     // width, because a multi-set event's boosters differ in size.
     let (sealed_packs, pool_groups) = match distribution {
         PackDistribution::AllAtOnce => (
-            Some(split_by_pack_size(&pool, session)),
+            Some(
+                split_by_pack_size(&pool, session)
+                    .into_iter()
+                    .map(|pack| match &session.config.source {
+                        DraftSource::Set { .. } => set_pack_in_rarity_order(&pack, &REVEAL_ORDER),
+                        DraftSource::Cube { .. } => pack,
+                    })
+                    .collect::<Vec<_>>(),
+            ),
             DraftPoolGroups::from_pool_with_type_grouping(
                 &pool,
                 &session.config.source,
@@ -1530,6 +1553,13 @@ pub fn filter_for_player(session: &DraftSession, seat_index: u8) -> DraftPlayerV
             DraftPoolGroups::from_pool(&pool, &session.config.source),
         ),
     };
+
+    let sealed_pack_rarity_groups = sealed_packs.as_ref().map(|packs| {
+        packs
+            .iter()
+            .map(|pack| pack.iter().map(rarity_kind).collect())
+            .collect()
+    });
 
     let is_drafting = session.status == DraftStatus::Drafting;
 
@@ -1616,6 +1646,7 @@ pub fn filter_for_player(session: &DraftSession, seat_index: u8) -> DraftPlayerV
         draft_effects,
         pool_groups,
         sealed_packs,
+        sealed_pack_rarity_groups,
         seats,
         cards_per_pack: visible_pack_size(session, Some(seat_index)),
         pack_sizes: if private_chaos_sizes(session) {
@@ -1710,6 +1741,14 @@ const RARITY_GROUP_ORDER: [DraftPoolGroupKind; 5] = [
     DraftPoolGroupKind::RarityOther,
 ];
 
+const REVEAL_ORDER: [DraftPoolGroupKind; 5] = [
+    DraftPoolGroupKind::Common,
+    DraftPoolGroupKind::Uncommon,
+    DraftPoolGroupKind::RarityOther,
+    DraftPoolGroupKind::Rare,
+    DraftPoolGroupKind::Mythic,
+];
+
 const RARITY_CAPABILITY_ORDER: [DraftRarityGroupKind; 5] = [
     DraftRarityGroupKind::Mythic,
     DraftRarityGroupKind::Rare,
@@ -1797,8 +1836,11 @@ fn source_order_entries(cards: Vec<DraftCardInstance>) -> Vec<DraftPoolEntry> {
     entries
 }
 
-fn set_pack_in_rarity_order(pack: &[DraftCardInstance]) -> Vec<DraftCardInstance> {
-    RARITY_GROUP_ORDER
+fn set_pack_in_rarity_order(
+    pack: &[DraftCardInstance],
+    order: &[DraftPoolGroupKind; 5],
+) -> Vec<DraftCardInstance> {
+    order
         .iter()
         .flat_map(|kind| {
             pack.iter()
@@ -2017,14 +2059,18 @@ fn type_filter_options(pool: &[DraftCardInstance]) -> Vec<DraftPoolGroupKind> {
 /// Buckets the instance's raw rarity string into the standard four, with
 /// everything else ("special", "bonus", unknown) collected under `RarityOther`
 /// rather than silently dropped from the axis.
-fn rarity_group(card: &DraftCardInstance) -> DraftPoolGroupKind {
+fn rarity_kind(card: &DraftCardInstance) -> DraftRarityGroupKind {
     match card.rarity.to_ascii_lowercase().as_str() {
-        "mythic" => DraftPoolGroupKind::Mythic,
-        "rare" => DraftPoolGroupKind::Rare,
-        "uncommon" => DraftPoolGroupKind::Uncommon,
-        "common" => DraftPoolGroupKind::Common,
-        _ => DraftPoolGroupKind::RarityOther,
+        "mythic" => DraftRarityGroupKind::Mythic,
+        "rare" => DraftRarityGroupKind::Rare,
+        "uncommon" => DraftRarityGroupKind::Uncommon,
+        "common" => DraftRarityGroupKind::Common,
+        _ => DraftRarityGroupKind::RarityOther,
     }
+}
+
+fn rarity_group(card: &DraftCardInstance) -> DraftPoolGroupKind {
+    rarity_kind(card).into()
 }
 
 fn mana_value_group(card: &DraftCardInstance) -> DraftPoolGroupKind {
@@ -2372,7 +2418,89 @@ mod tests {
 
         assert_eq!(sealed_packs.len(), 6);
         assert!(sealed_packs.iter().all(|pack| pack.len() == 14));
-        assert_eq!(sealed_packs.concat(), view.pool);
+        assert_eq!(view.pool, session.pools[0]);
+        for (pack, original) in sealed_packs.iter().zip(view.pool.chunks(14)) {
+            assert_eq!(
+                pack.iter()
+                    .map(|card| &card.instance_id)
+                    .collect::<std::collections::HashSet<_>>(),
+                original
+                    .iter()
+                    .map(|card| &card.instance_id)
+                    .collect::<std::collections::HashSet<_>>()
+            );
+        }
+    }
+
+    #[test]
+    fn sealed_reveal_order_and_rarity_metadata_follow_the_source() {
+        let (mut session, _) = test_session(2);
+        session.kind = DraftKind::Sealed;
+        session.config.kind = DraftKind::Sealed;
+        session.config.pack_count = 2;
+        session.pack_sizes = vec![6, 2];
+        session.pools[0] = [
+            "rare", "common", "mythic", "special", "uncommon", "common", "rare", "common",
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, rarity)| DraftCardInstance {
+            rarity: rarity.to_string(),
+            ..draft_card(&index.to_string(), &[], 0, "Artifact")
+        })
+        .collect();
+
+        fn ids(pack: &[DraftCardInstance]) -> Vec<&str> {
+            pack.iter().map(|card| card.instance_id.as_str()).collect()
+        }
+
+        let set = filter_for_player(&session, 0);
+        let packs = set.sealed_packs.as_ref().unwrap();
+        assert_eq!(
+            packs.iter().map(|pack| ids(pack)).collect::<Vec<_>>(),
+            [vec!["1", "5", "4", "3", "0", "2"], vec!["7", "6"],]
+        );
+        assert_eq!(set.pool, session.pools[0]);
+        let groups = set.sealed_pack_rarity_groups.as_ref().unwrap();
+        assert_eq!(groups.len(), packs.len());
+        for (pack, row) in packs.iter().zip(groups) {
+            assert_eq!(*row, pack.iter().map(rarity_kind).collect::<Vec<_>>());
+        }
+
+        session.config.source = DraftSource::Cube {
+            id: "test".into(),
+            name: "Test".into(),
+        };
+        let cube = filter_for_player(&session, 0);
+        assert_eq!(cube.sealed_packs.unwrap().concat(), cube.pool);
+        assert_eq!(cube.pool, set.pool);
+    }
+
+    #[test]
+    fn sealed_rarity_metadata_is_an_optional_json_addition() {
+        // The old reader's Sealed fields, using Serde's default struct policy.
+        #[derive(Deserialize)]
+        struct LegacySealedView {
+            sealed_packs: Option<Vec<Vec<DraftCardInstance>>>,
+        }
+
+        let (mut session, source) = test_session(2);
+        session.kind = DraftKind::Sealed;
+        session.config.kind = DraftKind::Sealed;
+        session.config.pack_count = SEALED_PACK_COUNT;
+        session::apply(&mut session, DraftAction::StartDraft, Some(&source)).unwrap();
+        let view = filter_for_player(&session, 0);
+        let mut json = serde_json::to_value(&view).unwrap();
+        assert!(json["sealed_pack_rarity_groups"].is_array());
+        let legacy: LegacySealedView = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(legacy.sealed_packs, view.sealed_packs);
+
+        json.as_object_mut()
+            .unwrap()
+            .remove("sealed_pack_rarity_groups");
+        let current: DraftPlayerView = serde_json::from_value(json).unwrap();
+        assert_eq!(current.sealed_packs, view.sealed_packs);
+        assert!(current.sealed_pack_rarity_groups.is_none());
     }
 
     #[test]

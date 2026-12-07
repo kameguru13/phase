@@ -259,6 +259,7 @@ it.each([0, 1])("keeps both DMR 388 copies exact in Sealed opening and review wi
     </>,
   );
   fireEvent.click(screen.getByRole("button", { name: "Open pack" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show all" }));
   const opened = await exactImages(crypt.name, cryptImage, 2);
   await paint(opened[foilIndex], cryptImage);
   expect(foil(opened[foilIndex])).toBe("retro");

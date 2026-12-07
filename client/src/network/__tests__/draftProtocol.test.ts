@@ -1735,6 +1735,7 @@ describe("draftProtocol", () => {
             type_line: "Instant",
           }],
         ],
+        sealed_pack_rarity_groups: [["common"], ["uncommon"]],
         seats: [],
         cards_per_pack: 14,
         pack_count: 3,
@@ -1755,6 +1756,15 @@ describe("draftProtocol", () => {
       if (decoded.type === "draft_state_update") {
         expect(decoded.view.sealed_packs).toEqual(longView.sealed_packs);
         expect(decoded.view.pool_groups).toEqual(longView.pool_groups);
+      }
+
+      for (const metadata of [undefined, [["common"]], [[], ["uncommon"]], [["invalid"], ["uncommon"]]]) {
+        const frame = { ...msg, view: { ...longView, sealed_pack_rarity_groups: metadata } } as unknown as DraftP2PMessage;
+        const result = await decodeDraftWireMessage(await encodeDraftWireMessage(frame));
+        expect(result).toMatchObject({ type: "draft_state_update", view: { sealed_packs: longView.sealed_packs } });
+        if (result.type === "draft_state_update") {
+          expect(result.view).not.toHaveProperty("sealed_pack_rarity_groups");
+        }
       }
     });
 

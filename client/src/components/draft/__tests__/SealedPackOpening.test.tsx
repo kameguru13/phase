@@ -1,5 +1,8 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+
+import userEvent from "@testing-library/user-event";
+import { MotionGlobalConfig, type HTMLMotionProps } from "framer-motion";
 
 import { SealedPackOpening } from "../SealedPackOpening";
 import type { DraftPlayerView } from "../../../adapter/draft-adapter";
@@ -8,13 +11,47 @@ vi.mock("../../../hooks/useCardImage", () => ({
   useCardImage: () => ({ src: null, isLoading: false }),
 }));
 
-afterEach(cleanup);
+const motionTest = vi.hoisted(() => ({
+  reduced: false,
+  deferTear: false,
+  tears: [] as (() => void)[],
+}));
+
+vi.mock("framer-motion", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("framer-motion")>();
+  const { forwardRef } = await import("react");
+  const Div = forwardRef<HTMLDivElement, HTMLMotionProps<"div">>((props, ref) => {
+    if (!motionTest.deferTear || !("data-sealed-tear-drop" in props)) {
+      return <actual.motion.div ref={ref} {...props} />;
+    }
+    const { onAnimationComplete, ...other } = props;
+    if (onAnimationComplete) motionTest.tears.push(() => onAnimationComplete({}));
+    return <actual.motion.div ref={ref} {...other} />;
+  });
+  return {
+    ...actual,
+    useReducedMotion: () => motionTest.reduced,
+    motion: new Proxy(actual.motion, { get: (motion, key) => key === "div" ? Div : Reflect.get(motion, key) }),
+  };
+});
+
+beforeEach(() => {
+  MotionGlobalConfig.skipAnimations = true;
+});
+
+afterEach(() => {
+  cleanup();
+  MotionGlobalConfig.skipAnimations = false;
+  motionTest.reduced = false;
+  motionTest.deferTear = false;
+  motionTest.tears.length = 0;
+});
 
 const VIEW: DraftPlayerView = {
   status: "Deckbuilding",
   kind: "Sealed",
   launch_capability: "None",
-  distribution: "PickAndPass",
+  distribution: "AllAtOnce",
   commanders_required: 0,
   current_pack_number: 0,
   pick_number: 0,
@@ -145,11 +182,13 @@ describe("SealedPackOpening", () => {
     expect(screen.getByText("Open 2 packs, one at a time.")).toBeInTheDocument();
     expect(screen.getByText("Pack 1 of 2")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Open pack" }));
+    fireEvent.click(screen.getByRole("button", { name: "Skip animation" }));
     expect(await screen.findAllByText("Silvercoat Lion")).toHaveLength(2);
 
     fireEvent.click(screen.getByRole("button", { name: "Next pack" }));
     expect(await screen.findByText("Pack 2 of 2")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Open pack" }));
+    fireEvent.click(screen.getByRole("button", { name: "Skip animation" }));
     expect(await screen.findAllByText("Shock")).toHaveLength(2);
 
     fireEvent.click(screen.getByRole("button", { name: "View your pool" }));
@@ -220,6 +259,7 @@ describe("SealedPackOpening", () => {
     expect(screen.getByRole("button", { name: "Open all packs" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Open pack" }));
+    fireEvent.click(screen.getByRole("button", { name: "Skip animation" }));
     expect(await screen.findAllByText("Silvercoat Lion")).toHaveLength(2);
     expect(screen.queryByRole("button", { name: "Open all packs" })).not.toBeInTheDocument();
 
@@ -240,5 +280,158 @@ describe("SealedPackOpening", () => {
     expect(await screen.findByRole("heading", { name: "Your sealed pool" })).toBeInTheDocument();
     expect(screen.getAllByText("Shock")).toHaveLength(2);
     expect(screen.getAllByText("Lightning Bolt")).toHaveLength(2);
+  });
+
+  function renderMultiPack() {
+    return render(
+      <>
+        <button type="button">Outside the board</button>
+        <SealedPackOpening
+          view={{
+            ...VIEW,
+            sealed_packs: [VIEW.pool, [VIEW.pool[1]]],
+            sealed_pack_rarity_groups: [["common", "uncommon", "rare"], ["uncommon"]],
+          }}
+          onComplete={vi.fn()}
+        />
+      </>,
+    );
+  }
+
+  it("reveals the first face automatically and uses engine groups for progress and glow", async () => {
+    const { container } = renderMultiPack();
+    const board = screen.getByRole("region", { name: "Pack 1 of 2" });
+    fireEvent.click(screen.getByRole("button", { name: "Open pack" }));
+    expect(await within(board).findByRole("button", { name: "Silvercoat Lion" })).toHaveFocus();
+    expect(screen.getByRole("status")).toHaveTextContent("Card 1 of 3 · Common");
+    expect(screen.queryByText("Shock")).not.toBeInTheDocument();
+    expect(container.querySelector("[data-sealed-glow]")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Next card" }));
+    expect(screen.getByRole("button", { name: "Shock" })).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Card 2 of 3 · Uncommon");
+    expect(screen.queryByText("Lightning Bolt")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Next card" }));
+    expect(screen.getByRole("button", { name: "Lightning Bolt" })).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Card 3 of 3 · Rare");
+    expect(container.querySelector("[data-sealed-glow]")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "See the pack" }));
+    expect(screen.getByRole("button", { name: "Next pack" })).toHaveFocus();
+    expect(container.querySelectorAll("[data-sealed-grid-face]")).toHaveLength(3);
+  });
+
+  it("opens a legacy payload in the supplied order without rarity labels or glow", async () => {
+    const cards = [{ ...VIEW.pool[0], rarity: "mythic" }, VIEW.pool[1]];
+    const { container } = render(<SealedPackOpening view={{ ...VIEW, sealed_packs: [cards] }} onComplete={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Open pack" }));
+    expect(await screen.findByRole("button", { name: "Silvercoat Lion" })).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent(/^Card 1 of 2$/);
+    expect(container.querySelector("[data-sealed-glow]")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Next card" }));
+    expect(screen.getByRole("button", { name: "Shock" })).toBeInTheDocument();
+  });
+
+  it("scopes keyboard advance to the board and lets buttons own Enter and Space", async () => {
+    const user = userEvent.setup();
+    renderMultiPack();
+    const board = screen.getByRole("region", { name: "Pack 1 of 2" });
+    await user.click(screen.getByRole("button", { name: "Open pack" }));
+    await screen.findByRole("button", { name: "Silvercoat Lion" });
+
+    act(() => screen.getByRole("button", { name: "Outside the board" }).focus());
+    await user.keyboard("{Enter} {ArrowRight}");
+    expect(screen.getByRole("button", { name: "Silvercoat Lion" })).toBeInTheDocument();
+    act(() => screen.getByRole("button", { name: "Show all" }).focus());
+    await user.keyboard("{ArrowRight}");
+    expect(screen.getByRole("button", { name: "Silvercoat Lion" })).toBeInTheDocument();
+    act(() => board.focus());
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("button", { name: "Shock" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("button", { name: "Lightning Bolt" })).toHaveFocus();
+    act(() => board.focus());
+    await user.keyboard("{ArrowRight}");
+    expect(screen.getByRole("button", { name: "Next pack" })).toHaveFocus();
+  });
+
+  it("settles the visible flip immediately when Skip is activated with Space", async () => {
+    MotionGlobalConfig.skipAnimations = false;
+    motionTest.deferTear = true;
+    const { container } = renderMultiPack();
+    const user = userEvent.setup();
+    fireEvent.click(screen.getByRole("button", { name: "Open pack" }));
+    act(() => motionTest.tears[0]());
+    expect(screen.getByRole("button", { name: "Silvercoat Lion" })).toBeInTheDocument();
+    act(() => screen.getByRole("button", { name: "Skip animation" }).focus());
+    await user.keyboard(" ");
+    expect(container.querySelector("[data-sealed-spotlight]")).toBeNull();
+    expect(container.querySelector("[data-sealed-fan]")).toBeNull();
+    const faces = container.querySelectorAll<HTMLElement>("[data-sealed-grid-face]");
+    expect(faces).toHaveLength(3);
+    faces.forEach((face) => expect(face.style.transform).toBe(""));
+  });
+
+  it.each(["Skip animation", "Next pack"])("interrupts the fan with %s", async (control) => {
+    MotionGlobalConfig.skipAnimations = false;
+    motionTest.deferTear = true;
+    const { container } = renderMultiPack();
+    const user = userEvent.setup();
+    fireEvent.click(screen.getByRole("button", { name: "Open pack" }));
+    act(() => motionTest.tears[0]());
+    act(() => screen.getByRole("button", { name: "Show all" }).focus());
+    await user.keyboard("{Enter}");
+    expect(container.querySelectorAll("[data-sealed-fan]")).toHaveLength(2);
+    expect(screen.getByText("Silvercoat Lion", { selector: "span.text-xs" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Show all" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: control }));
+    expect(container.querySelector("[data-sealed-fan]")).toBeNull();
+    if (control === "Next pack") {
+      expect(screen.getByRole("button", { name: "Open pack" })).toHaveFocus();
+    } else {
+      expect(container.querySelectorAll("[data-sealed-grid-face]")).toHaveLength(3);
+    }
+  });
+
+  it("ignores an interrupted pack's tear completion while the next pack is tearing", () => {
+    motionTest.deferTear = true;
+    const { container } = renderMultiPack();
+    const open = () => fireEvent.click(screen.getByRole("button", { name: "Open pack" }));
+    open();
+    const previous = motionTest.tears[0];
+    fireEvent.click(screen.getByRole("button", { name: "Skip animation" }));
+    act(() => previous());
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Next pack" }));
+    open();
+    expect(container.querySelector("[data-sealed-tear]")).toBeInTheDocument();
+    act(() => previous());
+    expect(container.querySelector("[data-sealed-tear]")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "See the pack" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Shock")).not.toBeInTheDocument();
+
+    act(() => motionTest.tears.at(-1)?.());
+    expect(screen.getByRole("button", { name: "Shock" })).toBeInTheDocument();
+  });
+
+  it("settles immediately with reduced motion", () => {
+    motionTest.reduced = true;
+    const { container } = renderMultiPack();
+    fireEvent.click(screen.getByRole("button", { name: "Open pack" }));
+    expect(container.querySelector("[data-sealed-tear]")).toBeNull();
+    expect(container.querySelector("[data-sealed-spotlight]")).toBeNull();
+    expect(container.querySelectorAll("[data-sealed-grid-face]")).toHaveLength(3);
+    expect(screen.getByRole("button", { name: "Next pack" })).toHaveFocus();
+  });
+
+  it("offers Show all during the tear and completes the fan", async () => {
+    motionTest.deferTear = true;
+    const { container } = renderMultiPack();
+    fireEvent.click(screen.getByRole("button", { name: "Open pack" }));
+    expect(container.querySelector("[data-sealed-tear]")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Show all" }));
+    expect(container.querySelector("[data-sealed-tear]")).toBeNull();
+    await waitFor(() => expect(container.querySelectorAll("[data-sealed-grid-face]")).toHaveLength(3));
   });
 });

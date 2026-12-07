@@ -1564,6 +1564,20 @@ function normalizePlayFirstChooser(raw: unknown, seatCount: number): number | nu
   return raw;
 }
 
+function normalizeSealedPackRarityGroups(
+  packs: unknown,
+  groups: unknown,
+): DraftRarityGroupKind[][] | undefined {
+  if (!Array.isArray(packs) || !Array.isArray(groups) || packs.length !== groups.length) {
+    return undefined;
+  }
+  return groups.every((row, index) => {
+    const pack: unknown = packs[index];
+    return Array.isArray(pack) && Array.isArray(row) && pack.length === row.length
+      && row.every((kind: unknown) => VALID_DRAFT_RARITY_GROUP_KINDS.has(kind as DraftRarityGroupKind));
+  }) ? groups : undefined;
+}
+
 function normalizeDraftPlayerView(raw: unknown): DraftPlayerView {
   if (raw === undefined) {
     throw new Error("Invalid draft message: launch_capability must be a known capability");
@@ -1619,9 +1633,15 @@ function normalizeDraftPlayerView(raw: unknown): DraftPlayerView {
   // A v28 peer may still send this former public-view field. Do not preserve
   // it through a permissive object spread: the host-only source belongs only
   // to the local WASM session and launch payloads, never a participant frame.
-  const { booster_pack_pool: _boosterPackPool, ...publicView } = view;
+  const {
+    booster_pack_pool: _boosterPackPool,
+    sealed_pack_rarity_groups: rawRarityGroups,
+    ...publicView
+  } = view;
+  const rarityGroups = normalizeSealedPackRarityGroups(view.sealed_packs, rawRarityGroups);
   return {
     ...publicView,
+    ...(rarityGroups !== undefined ? { sealed_pack_rarity_groups: rarityGroups } : {}),
     ...(pool_groups !== undefined ? { pool_groups } : {}),
     ...(source !== undefined ? { source } : {}),
     draft_effects: normalizeArrayField(view, "draft_effects"),

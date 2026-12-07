@@ -1118,6 +1118,8 @@ export interface DraftPlayerViewFields {
   pool_groups: DraftPoolGroups;
   /** Engine-provided sealed packs in opening order. Absent for draft events. */
   sealed_packs?: DraftCardInstance[][] | null;
+  /** Engine rarity groups aligned with each pack and card in sealed_packs. */
+  sealed_pack_rarity_groups?: DraftRarityGroupKind[][];
   seats: SeatPublicView[];
   /** Cards in the booster being drafted right now, not a session-wide size. */
   cards_per_pack: number;

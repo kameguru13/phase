@@ -278,6 +278,7 @@ describe("visual-pack draft and sealed surfaces", () => {
 
     render(<SealedPackOpening view={view()} onComplete={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: "Open pack" }));
+    fireEvent.click(screen.getByRole("button", { name: "Skip animation" }));
     const image = await screen.findByAltText(PRINTING_A.name);
     expect(vi.mocked(useCardImage)).toHaveBeenCalledWith(
       PRINTING_A.name,

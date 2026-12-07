@@ -3657,7 +3657,8 @@ mod tests {
     fn deckbuilding_draft_view() -> draft_core::view::DraftPlayerView {
         use draft_core::types::*;
         use draft_core::view::{
-            DraftLaunchCapability, DraftPlayerView, DraftPoolGroups, DraftSourceView, SetLayoutView,
+            DraftLaunchCapability, DraftPlayerView, DraftPoolGroups, DraftRarityGroupKind,
+            DraftSourceView, SetLayoutView,
         };
 
         let first_pull = DraftCardInstance {
@@ -3717,6 +3718,10 @@ mod tests {
             draft_effects: vec![first_pull.clone()],
             pool_groups,
             sealed_packs: Some(vec![vec![first_pull], vec![second_pull]]),
+            sealed_pack_rarity_groups: Some(vec![
+                vec![DraftRarityGroupKind::Common],
+                vec![DraftRarityGroupKind::Uncommon],
+            ]),
             seats: Vec::new(),
             cards_per_pack: 14,
             pack_sizes: vec![14, 14, 14],
@@ -3802,6 +3807,7 @@ mod tests {
                 );
                 assert_eq!(v.pool, view.pool);
                 assert_eq!(v.draft_effects, view.draft_effects);
+                assert_eq!(v.sealed_pack_rarity_groups, view.sealed_pack_rarity_groups);
                 assert_eq!(
                     v.sealed_packs
                         .as_ref()
