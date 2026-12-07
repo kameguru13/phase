@@ -250,6 +250,7 @@
     }
   },
   "workspace": {
+    "removalPile": {"label": "Pile d’antibêtes", "heading": "Antibêtes", "needsColumns": "Au moins deux colonnes sont nécessaires.", "unavailable": "Le classement des antibêtes est indisponible pour ce pool."},
     "locked": "Choix en cours.",
     "shell": { "label": "Espace de construction", "show": "Afficher l’espace de construction", "hide": "Masquer l’espace de construction", "title": "Construisez votre deck" },
     "view": { "label": "Vue de l'espace", "board": "Plateau", "compact": "Compacte" },

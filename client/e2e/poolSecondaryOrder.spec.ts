@@ -18,6 +18,7 @@ async function serveDraftData(page: Page): Promise<void> {
     cards: [{
       name: card.name, set_code: SET_CODE, collector_number: String(index + 1),
       rarity: "common", weight: 1, colors: [card.color], cmc: card.cmc, type_line: card.type,
+      limited_removal: card === low,
     }],
     total_weight: 1,
     foil: false,
@@ -202,6 +203,26 @@ test("Sealed deckbuilding orders and filters physical pool cards in WASM", async
   await expect(blueCards).toHaveText([
     ...Array<string>(highCount).fill(high.name), ...Array<string>(lowCount).fill(low.name),
   ]);
+});
+
+test("Sealed re-sort separates removal and restores ordinary grouping when toggled off", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await serveDraftData(page);
+  await page.goto("/draft");
+  await startSealed(page);
+  const deck = page.locator('[data-zone="deck"]');
+  const toggle = deck.getByRole("checkbox", { name: "Removal pile" });
+  const lastColumn = deck.locator("[data-board-column]").last();
+  await expect(inspect(deck, low.name)).toHaveCount(6);
+  await toggle.click();
+  await expect(toggle).toBeChecked();
+  await expect(lastColumn.getByText("Removal", { exact: true })).toBeVisible();
+  await expect(inspect(lastColumn, low.name)).toHaveCount(6);
+  await expect(lastColumn.locator("[data-instance-id]")).toHaveCount(6);
+  await toggle.click();
+  await expect(toggle).not.toBeChecked();
+  await expect(lastColumn.getByText("Removal", { exact: true })).toHaveCount(0);
+  await expect(inspect(column(deck, 0), low.name)).toHaveCount(6);
 });
 
 test("Quick Draft deckbuilding orders and filters physical pool cards in WASM", async ({ page }) => {

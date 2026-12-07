@@ -97,6 +97,7 @@ export interface ControlledWorkspacePool {
   preferences: Readonly<Record<DraftZone, DraftBoardPreferences>>;
   filter: DraftWorkspaceFilter;
   ordering: DraftBoardOrdering;
+  orderingZone?: DraftZone;
   onFilterChange(filter: DraftWorkspaceFilter): void;
   onResort(ordering: DraftBoardOrdering): void;
   permutation?: ReadonlyMap<string, number>;
@@ -156,7 +157,15 @@ function ControlledPoolPanel({
   const ranks = value.permutation;
   const compareRank = (left: string, right: string) =>
     (ranks?.get(left) ?? Number.MAX_SAFE_INTEGER) - (ranks?.get(right) ?? Number.MAX_SAFE_INTEGER);
-  const renderedGroups = groupsForSort(effectiveSort, value.poolGroups).flatMap((group) => {
+  const removal = value.pool.filter((card) => {
+    const zone = value.workspace.placements[card.instance_id]?.zone;
+    return card.limited_removal === true && visibleIds.has(card.instance_id)
+      && zone !== undefined && value.preferences[zone].separateRemoval
+      && value.preferences[zone].columnCount >= 2;
+  });
+  removal.sort((left, right) => compareRank(left.instance_id, right.instance_id));
+  removal.forEach((card) => seenIds.add(card.instance_id));
+  const renderedGroups: { key: string; label: string; cards: DraftCardInstance[] }[] = groupsForSort(effectiveSort, value.poolGroups).flatMap((group) => {
     const cards = group.cards.flatMap((entry) => entry.instance_ids.flatMap((instanceId) => {
       const card = liveCards.get(instanceId);
       if (card === undefined || !visibleIds.has(instanceId) || seenIds.has(instanceId)) return [];
@@ -166,6 +175,7 @@ function ControlledPoolPanel({
     if (ranks !== undefined) cards.sort((left, right) => compareRank(left.instance_id, right.instance_id));
     return cards.length === 0 ? [] : [{ key: group.kind, label: t(POOL_GROUP_LABEL_KEYS[group.kind]), cards }];
   });
+  if (removal.length > 0) renderedGroups.push({ key: "removal", label: t("workspace.removalPile.heading"), cards: removal });
   const supplemental = [...visibleIds].filter((instanceId) => !seenIds.has(instanceId));
   if (ranks !== undefined) supplemental.sort(compareRank);
   const activate = (instanceId: string) => {
@@ -229,6 +239,8 @@ function ControlledPoolPanel({
       <div data-compact-pool-primary-controls className={`flex min-w-0 shrink-0 items-center gap-1 ${value.builderCompact ? "w-full flex-nowrap" : "flex-wrap"}`}>
         <PoolOrderingControls
           value={value.ordering}
+          columnCount={value.preferences[value.orderingZone ?? "deck"].columnCount}
+          hasClassifiedCards={value.pool.some((card) => card.limited_removal != null)}
           hasRarity={value.poolGroups.workspace_capabilities.rarity_group_order !== null}
           disabled={value.interactionLocked}
           presentation="popover"

@@ -43,12 +43,46 @@ function groups(): DraftPoolGroups {
 
 function boardPreferences(): Record<DraftZone, DraftBoardPreferences> {
   return {
-    deck: { sort: "cmc", order: "none", columnCount: 6, rows: "two", showHeaders: true },
-    sideboard: { sort: "cmc", order: "none", columnCount: 6, rows: "two", showHeaders: true },
+    deck: { sort: "cmc", order: "none", separateRemoval: false, columnCount: 6, rows: "two", showHeaders: true },
+    sideboard: { sort: "cmc", order: "none", separateRemoval: false, columnCount: 6, rows: "two", showHeaders: true },
   };
 }
 
 describe("workspace placement", () => {
+
+  it("places the first arriving removal card by the ordinary group after a removal re-sort", () => {
+    const ordinary = { ...card("regular"), limited_removal: false };
+    const arrival = { ...card("removal"), limited_removal: true };
+    const initial: DraftWorkspaceState = {
+      ...createDraftWorkspaceState(),
+      placements: { regular: { zone: "deck", row: 0, column: 0, order: 0 } },
+    };
+    const configured = { ...boardPreferences().deck, separateRemoval: true };
+    const sorted = rebuildWorkspaceZone(initial, "deck", [ordinary], groups(), configured, undefined, true);
+    const reconciled = reconcileWorkspaceState(sorted, [ordinary, arrival]);
+    const placed = placeArrivingPoolCards(reconciled, ["removal"], [ordinary, arrival], groups(), configured);
+    expect(placed.placements.regular.column).toBe(1);
+    expect(placed.placements.removal.column).toBe(1);
+  });
+
+  it("separates removal in both rows of the requested zone and leaves the other zone intact", () => {
+    const pool = ["top", "bottom", "other"].map((id) => ({ ...card(id), limited_removal: true }));
+    const initial: DraftWorkspaceState = {
+      ...createDraftWorkspaceState(),
+      placements: {
+        top: { zone: "sideboard", row: 0, column: 0, order: 0 },
+        bottom: { zone: "sideboard", row: 1, column: 0, order: 0 },
+        other: { zone: "deck", row: 0, column: 3, order: 0 },
+      },
+    };
+    const configured = { ...boardPreferences().sideboard, columnCount: 2, separateRemoval: true };
+    const sorted = rebuildWorkspaceZone(initial, "sideboard", pool, groups(), configured, undefined, true);
+    expect(sorted.placements).toEqual({
+      top: { zone: "sideboard", row: 0, column: 1, order: 0 },
+      bottom: { zone: "sideboard", row: 1, column: 1, order: 0 },
+      other: initial.placements.other,
+    });
+  });
 
   describe("color sort with fewer columns than color groups", () => {
     const COLOR_KINDS: DraftPoolGroupKind[] = [
@@ -73,7 +107,7 @@ describe("workspace placement", () => {
         "sideboard",
         pool,
         { ...groups(), color_groups: colorGroups },
-        { sort: "color", order: "none", columnCount, rows: "one", showHeaders: true },
+        { sort: "color", order: "none", separateRemoval: false, columnCount, rows: "one", showHeaders: true },
       );
       return Object.fromEntries(
         COLOR_KINDS.map((kind) => [kind, rebuilt.placements[kind].column]),
@@ -106,7 +140,7 @@ describe("workspace placement", () => {
       const poolGroups = sort === "color"
         ? { ...groups(), color_groups: axis }
         : { ...groups(), type_groups: axis };
-      const preferences: DraftBoardPreferences = { sort, order: "none", columnCount, rows: "one", showHeaders: true };
+      const preferences: DraftBoardPreferences = { sort, order: "none", separateRemoval: false, columnCount, rows: "one", showHeaders: true };
       const state: DraftWorkspaceState = {
         ...createDraftWorkspaceState(),
         placements: Object.fromEntries(
@@ -169,7 +203,7 @@ describe("workspace placement", () => {
     ) {
       const pool = kinds.map((kind) => ({ ...card(kind, kind), ...traits[kind] }));
       const poolGroups = groupsFor(sort, pool, kinds);
-      const preferences: DraftBoardPreferences = { sort, order: "none", columnCount, rows: "one", showHeaders: true };
+      const preferences: DraftBoardPreferences = { sort, order: "none", separateRemoval: false, columnCount, rows: "one", showHeaders: true };
       const state: DraftWorkspaceState = {
         ...createDraftWorkspaceState(),
         placements: Object.fromEntries(
@@ -306,6 +340,7 @@ describe("workspace placement", () => {
       };
       const preferences: DraftBoardPreferences = {
         order: "none",
+        separateRemoval: false,
         sort: "color", columnCount, rows: "one", showHeaders: true,
       };
       let state: DraftWorkspaceState = {
@@ -698,7 +733,7 @@ describe("secondary workspace order", () => {
 
   it("retains the original CMC layout with no secondary order", () => {
     expect(rebuildWorkspaceZone(initial, "deck", pool, poolGroups, {
-      sort: "cmc", order: "none", columnCount: 3, rows: "one", showHeaders: true,
+      sort: "cmc", order: "none", separateRemoval: false, columnCount: 3, rows: "one", showHeaders: true,
     })).toEqual({
       ...initial,
       placements: {
@@ -713,7 +748,7 @@ describe("secondary workspace order", () => {
 
   it.each(["one", "two"] as const)("keeps sparse CMC columns and virtual slots with %s row mode", (rows) => {
     const configured: DraftBoardPreferences = {
-      sort: "cmc", order: "name", columnCount: 3, rows, showHeaders: true,
+      sort: "cmc", order: "name", separateRemoval: false, columnCount: 3, rows, showHeaders: true,
     };
     const workspace = {
       ...initial,
@@ -756,7 +791,7 @@ describe("secondary workspace order", () => {
         entry.instance_id, { zone: "deck", column: 0, row: 0, order },
       ])),
     };
-    const preferences: DraftBoardPreferences = { sort: "type", order: "name", columnCount: 2, rows: "one", showHeaders: true };
+    const preferences: DraftBoardPreferences = { sort: "type", order: "name", separateRemoval: false, columnCount: 2, rows: "one", showHeaders: true };
     const projection = { ...groups(), type_groups: typeGroups };
     const baseline = rebuildWorkspaceZone(workspace, "deck", entries, projection, preferences);
     for (const order of ["name", "cmc", "rarity", "color"] as const) {

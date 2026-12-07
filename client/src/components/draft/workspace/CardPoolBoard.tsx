@@ -72,6 +72,7 @@ export interface CardPoolBoardProps {
   draggedSourceInstanceId?: string;
   dragProjection?: WorkspaceDragProjection;
   visiblePoolIds?: ReadonlySet<string>;
+  removalColumn?: number;
   onResort?(next: DraftBoardOrdering): void;
   onWorkspaceChange(next: DraftWorkspaceState): void;
   onPreferencesChange(next: DraftBoardPreferences): void;
@@ -165,6 +166,7 @@ export function CardPoolBoard({
   draggedSourceInstanceId,
   dragProjection,
   visiblePoolIds,
+  removalColumn,
   onResort,
   onWorkspaceChange,
   onPreferencesChange,
@@ -497,12 +499,19 @@ export function CardPoolBoard({
     }
   };
 
+  const removalOccupants = removalColumn === undefined || removalColumn !== model.columnCount - 1
+    ? [] : model.columns[removalColumn]?.rows.flatMap((row) => row.cards) ?? [];
+  const removalIds = new Set(pool.filter((card) => card.limited_removal === true).map((card) => card.instance_id));
+  const showRemovalHeader = removalOccupants.length > 0
+    && removalOccupants.every((card) => removalIds.has(card.instanceId));
+
   const renderColumn = (column: WorkspaceBoardModel["columns"][number]) => (
     <CardPoolColumn
       key={column.key}
       column={column}
       sort={model.effectiveSort}
       showHeader={showHeaders}
+      removalHeader={showRemovalHeader && column.column === removalColumn}
       canRemove={model.columnCount > 2}
       interactionLocked={interactionLocked}
       dragController={dragController}
@@ -541,6 +550,7 @@ export function CardPoolBoard({
         minusRef={minusRef}
         onChange={handlePreferencesChange}
         onResort={onResort}
+        hasClassifiedCards={pool.some((card) => card.limited_removal != null)}
         interactionLocked={interactionLocked}
         phoneMode={phoneToolbar}
         phoneLayoutDialog={phoneLayoutDialog}

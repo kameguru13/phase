@@ -157,6 +157,7 @@ function placedState(
 }
 
 const preferences: DraftBoardPreferences = {
+  separateRemoval: false,
   order: "none",
   sort: "cmc",
   columnCount: 3,

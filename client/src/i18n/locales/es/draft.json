@@ -250,6 +250,7 @@
     }
   },
   "workspace": {
+    "removalPile": {"label": "Pila de eliminación", "heading": "Eliminación", "needsColumns": "Requiere al menos dos columnas.", "unavailable": "La clasificación de eliminación no está disponible para este conjunto de cartas."},
     "locked": "Elección en curso.",
     "shell": { "label": "Espacio de trabajo del mazo", "show": "Mostrar espacio de trabajo del mazo", "hide": "Ocultar espacio de trabajo del mazo", "title": "Construye tu mazo" },
     "view": { "label": "Vista del espacio de trabajo", "board": "Tablero", "compact": "Compacta" },

@@ -250,6 +250,7 @@
     }
   },
   "workspace": {
+    "removalPile": {"label": "Pila delle rimozioni", "heading": "Rimozioni", "needsColumns": "Servono almeno due colonne.", "unavailable": "La classificazione delle rimozioni non è disponibile per questo pool."},
     "locked": "Scelta in corso.",
     "shell": { "label": "Area di costruzione", "show": "Mostra area di costruzione", "hide": "Nascondi area di costruzione", "title": "Costruisci il mazzo" },
     "view": { "label": "Vista dell'area", "board": "Tabellone", "compact": "Compatta" },

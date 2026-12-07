@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { useTranslation } from "react-i18next";
 
 import { menuButtonClass } from "../../menu/buttonStyles";
@@ -14,6 +15,8 @@ interface PoolOrderingControlsProps {
   value: DraftBoardOrdering;
   hasRarity: boolean;
   disabled?: boolean;
+  columnCount: number;
+  hasClassifiedCards: boolean;
   presentation?: "select" | "popover" | "buttons";
   onChange(next: DraftBoardOrdering): void;
 }
@@ -22,11 +25,15 @@ export function PoolOrderingControls({
   value,
   hasRarity,
   disabled,
+  columnCount,
+  hasClassifiedCards,
   presentation = "select",
   onChange,
 }: PoolOrderingControlsProps) {
   const { t } = useTranslation("draft");
-  const { sort, order } = resolveBoardOrdering(value, hasRarity);
+  const hintId = useId();
+  const ordering = resolveBoardOrdering(value, hasRarity);
+  const { sort, order } = ordering;
   const groups: DraftBoardSort[] = hasRarity ? ["cmc", "color", "rarity", "type"] : ["cmc", "color", "type"];
   const orders: DraftBoardOrder[] = [...groups, "name", "none"];
   const groupLabel = t("workspace.sort.label");
@@ -34,11 +41,11 @@ export function PoolOrderingControls({
   const swapLabel = t("workspace.sort.swap");
   const canGroup = (key: DraftBoardOrder): key is DraftBoardSort =>
     key !== "name" && key !== "none";
-  const changeGroup = (next: DraftBoardSort) => onChange({ sort: next, order: next === order ? sort : order });
+  const changeGroup = (next: DraftBoardSort) => onChange({ ...ordering, sort: next, order: next === order ? sort : order });
   const orderAllowed = (key: DraftBoardOrder) => key !== sort || canGroup(order);
   const changeOrder = (next: DraftBoardOrder) => {
     if (!orderAllowed(next)) return;
-    onChange({ sort: next === sort && canGroup(order) ? order : sort, order: next });
+    onChange({ ...ordering, sort: next === sort && canGroup(order) ? order : sort, order: next });
   };
   const swap = (close?: () => void) => (
     <button
@@ -48,13 +55,34 @@ export function PoolOrderingControls({
       disabled={disabled || !canGroup(order)}
       onClick={() => {
         if (!canGroup(order)) return;
-        onChange({ sort: order, order: sort });
+        onChange({ ...ordering, sort: order, order: sort });
         close?.();
       }}
       className={menuButtonClass({ tone: "neutral", size: "xs" })}
     >
       <span aria-hidden="true">⇄</span>
     </button>
+  );
+  const removalHint = columnCount < 2
+    ? t("workspace.removalPile.needsColumns")
+    : !hasClassifiedCards ? t("workspace.removalPile.unavailable") : undefined;
+  const removalControl = (
+    <div className="flex min-w-0 flex-col">
+      <label className="inline-flex min-h-9 items-center gap-2 text-sm text-fg-muted">
+        <input
+          type="checkbox"
+          className="accent-jade"
+          checked={value.separateRemoval}
+          disabled={disabled || removalHint !== undefined}
+          aria-describedby={removalHint === undefined ? undefined : hintId}
+          onChange={(event) => {
+            onChange({ ...ordering, separateRemoval: event.target.checked });
+          }}
+        />
+        {t("workspace.removalPile.label")}
+      </label>
+      {removalHint !== undefined && <span id={hintId} className="text-xs text-fg-muted">{removalHint}</span>}
+    </div>
   );
   const buttons = (close?: () => void) => (
     <div className="grid gap-2">
@@ -79,6 +107,7 @@ export function PoolOrderingControls({
         </div>
       ))}
       {swap(close)}
+      {removalControl}
     </div>
   );
   if (presentation === "buttons") return buttons();
@@ -140,6 +169,7 @@ export function PoolOrderingControls({
           onSelect={(key) => changeOrder(key as DraftBoardOrder)}
         />
       </div>
+      {removalControl}
     </>
   );
 }

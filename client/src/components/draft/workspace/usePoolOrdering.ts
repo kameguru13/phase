@@ -20,6 +20,7 @@ export interface WorkspaceOrderingSnapshot {
 interface OrderingInput extends WorkspaceOrderingSnapshot {
   preferences: DraftWorkspacePreferences;
   view: DraftWorkspaceView;
+  compactZone: DraftZone;
   available: Readonly<Record<DraftZone, boolean>>;
   draggingFrom?: DraftZone;
   draggingTo?: DraftZone;
@@ -39,7 +40,7 @@ function zoneChanged(before: OrderingInput, after: OrderingInput, zone: DraftZon
     before.preferences.phoneDeckVisualColumnCaps !== after.preferences.phoneDeckVisualColumnCaps
     || before.preferences.tabletDeckVisualColumnCaps !== after.preferences.tabletDeckVisualColumnCaps
   )) return true;
-  if (a.sort !== b.sort || a.order !== b.order || a.rows !== b.rows || a.columnCount !== b.columnCount
+  if (a.sort !== b.sort || a.order !== b.order || a.separateRemoval !== b.separateRemoval || a.rows !== b.rows || a.columnCount !== b.columnCount
     || before.workspace.recordedSortLayouts?.[zone] !== after.workspace.recordedSortLayouts?.[zone]) return true;
   const left = before.workspace.placements;
   const right = after.workspace.placements;
@@ -55,15 +56,36 @@ export function usePoolOrdering(input: OrderingInput) {
   const live = useRef(input);
   const mounted = useRef(false);
   const revisions = useRef({ deck: 0, sideboard: 0 });
-  const [compactOrder, setCompactOrder] = useState<{
+  const deckColumns = input.preferences.deck.columnCount;
+  const sideboardColumns = input.preferences.sideboard.columnCount;
+  const [removalLayout, setRemovalLayout] = useState<{
+    deckColumns: number;
+    sideboardColumns: number;
+    columns: Partial<Record<DraftZone, number>>;
+  }>(() => ({ deckColumns, sideboardColumns, columns: {} }));
+  // A geometry change retires the local header record even if the player
+  // returns to the original column count later.
+  if (removalLayout.deckColumns !== deckColumns || removalLayout.sideboardColumns !== sideboardColumns) {
+    setRemovalLayout({
+      deckColumns,
+      sideboardColumns,
+      columns: {
+        deck: removalLayout.deckColumns === deckColumns ? removalLayout.columns.deck : undefined,
+        sideboard: removalLayout.sideboardColumns === sideboardColumns ? removalLayout.columns.sideboard : undefined,
+      },
+    });
+  }
+  const [compactOrders, setCompactOrders] = useState<Partial<Record<DraftZone, {
     ordering: DraftBoardOrdering;
     ranks: ReadonlyMap<string, number>;
-  }>();
+  }>>>({});
 
   const update = (next: OrderingInput) => {
     for (const zone of ["deck", "sideboard"] as const) {
       if (live.current.pool !== next.pool || live.current.groups !== next.groups
-        || live.current.view !== next.view || live.current.locked !== next.locked
+        || live.current.view !== next.view
+        || (next.view === "compact" && live.current.compactZone !== next.compactZone)
+        || live.current.locked !== next.locked
         || live.current.available[zone] !== next.available[zone]
         || draggingIn(live.current, zone) !== draggingIn(next, zone)
         || zoneChanged(live.current, next, zone)) {
@@ -120,26 +142,38 @@ export function usePoolOrdering(input: OrderingInput) {
     };
     if (zoneChanged(before, latest, zone)) return;
     const nextPreferences = { ...latest.preferences, [zone]: { ...latest.preferences[zone], ...ordering } };
-    const nextWorkspace = rebuildWorkspaceZone(latest.workspace, zone, latest.pool, latest.groups, nextPreferences[zone], ranks);
+    const columnCount = nextPreferences[zone].columnCount;
+    const separateRemoval = ordering.separateRemoval && columnCount >= 2
+      && latest.pool.some((card) => card.limited_removal != null);
+    const nextWorkspace = rebuildWorkspaceZone(
+      latest.workspace, zone, latest.pool, latest.groups, nextPreferences[zone], ranks, separateRemoval,
+    );
     // The store can reject a layout while an exclusive operation is pending.
     // Publish the corresponding preferences only after the layout is accepted.
     if (latest.onWorkspaceChange(nextWorkspace) === false) return;
     update({ ...latest, workspace: nextWorkspace, preferences: nextPreferences });
     latest.onPreferencesChange(nextPreferences);
-    if (latest.view === "compact") {
-      setCompactOrder(ranks === undefined ? undefined : { ordering, ranks });
-    } else if (zone === "deck") {
-      setCompactOrder(undefined);
-    }
+    setRemovalLayout((previous) => ({
+      ...previous,
+      columns: { ...previous.columns, [zone]: separateRemoval ? columnCount - 1 : undefined },
+    }));
+    setCompactOrders((previous) => ({
+      ...previous,
+      [zone]: latest.view === "compact" && ranks !== undefined ? { ordering, ranks } : undefined,
+    }));
   }
 
-  const compactRanks = compactOrder?.ordering.sort === input.preferences.deck.sort
-    && compactOrder.ordering.order === input.preferences.deck.order
+  const compactPreferences = input.preferences[input.compactZone];
+  const compactOrder = compactOrders[input.compactZone];
+  const compactRanks = compactOrder?.ordering.sort === compactPreferences.sort
+    && compactOrder.ordering.order === compactPreferences.order
+    && compactOrder.ordering.separateRemoval === compactPreferences.separateRemoval
     ? compactOrder.ranks
     : undefined;
   return {
     resortZone,
     compactRanks,
+    removalColumns: removalLayout.columns,
     publishWorkspace(next: DraftWorkspaceState) {
       const latest = live.current;
       if (latest.onWorkspaceChange(next) !== false) update({ ...latest, workspace: next });

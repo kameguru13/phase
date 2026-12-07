@@ -84,8 +84,8 @@ const workspace: DraftWorkspaceState = {
 };
 
 const preferences = {
-  deck: { sort: "cmc", order: "none", columnCount: 3, rows: "one", showHeaders: true },
-  sideboard: { sort: "color", order: "none", columnCount: 2, rows: "one", showHeaders: true },
+  deck: { sort: "cmc", order: "none", separateRemoval: false, columnCount: 3, rows: "one", showHeaders: true },
+  sideboard: { sort: "color", order: "none", separateRemoval: false, columnCount: 2, rows: "one", showHeaders: true },
 } as const;
 
 function ControlledHarness({
@@ -107,7 +107,7 @@ function ControlledHarness({
 }) {
   const [state, setState] = useState(workspace);
   const [filter, setFilter] = useState<DraftWorkspaceFilter>("combined");
-  const [ordering, setOrdering] = useState<DraftBoardOrdering>({ sort: initialSort, order: "none" });
+  const [ordering, setOrdering] = useState<DraftBoardOrdering>({ sort: initialSort, order: "none", separateRemoval: false });
   return (
     <PoolPanel
       onCardHover={onCardHover}

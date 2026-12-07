@@ -250,6 +250,7 @@
     }
   },
   "workspace": {
+    "removalPile": {"label": "Removal pile", "heading": "Removal", "needsColumns": "Requires at least two columns.", "unavailable": "Removal classification is unavailable for this pool."},
     "locked": "Pick in progress.",
     "shell": { "label": "Deck workspace", "show": "Show Deck workspace", "hide": "Hide deck workspace", "title": "Build your deck" },
     "view": { "label": "Workspace view", "board": "Board", "compact": "Compact" },

@@ -33,6 +33,7 @@ interface DraftWorkspaceToolbarProps {
   visualColumnCapMax?: number;
   onVisualColumnCapChange?(next: number): void;
   onResort?(next: DraftBoardOrdering): void;
+  hasClassifiedCards?: boolean;
   onChange(next: DraftBoardPreferences): void;
 }
 
@@ -56,12 +57,15 @@ export function DraftWorkspaceToolbar({
   visualColumnCapMax,
   onVisualColumnCapChange,
   onResort,
+  hasClassifiedCards = false,
   onChange,
 }: DraftWorkspaceToolbarProps) {
   const { t } = useTranslation("draft");
   const orderingControls = (presentation: "select" | "popover" | "buttons", close?: () => void) => (
     <PoolOrderingControls
       value={preferences}
+      columnCount={preferences.columnCount}
+      hasClassifiedCards={hasClassifiedCards}
       hasRarity={capabilities.rarity_group_order !== null}
       disabled={interactionLocked || onResort === undefined}
       presentation={presentation}

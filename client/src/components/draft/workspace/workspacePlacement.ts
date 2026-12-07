@@ -560,6 +560,7 @@ export function rebuildWorkspaceZone(
   poolGroups: DraftPoolGroups,
   preferences: DraftBoardPreferences,
   permutation?: ReadonlyMap<string, number>,
+  separateRemoval = false,
 ): DraftWorkspaceState {
   const effective = clampedPreferences(preferences, poolGroups.workspace_capabilities);
   const poolIds = new Set(pool.map((card) => card.instance_id));
@@ -579,6 +580,9 @@ export function rebuildWorkspaceZone(
   const nextLayouts = { ...recordedSortLayouts };
   const sortColumns = new Map<DraftPoolGroupKind, number[]>();
   const { sort, columnCount } = effective;
+  const removalColumn = separateRemoval && columnCount >= 2 ? columnCount - 1 : undefined;
+  const regularColumnCount = removalColumn ?? columnCount;
+  const isRemoval = (id: string) => removalColumn !== undefined && poolById.get(id)?.limited_removal === true;
   const groupRanks = new Map<string, number>();
   if (permutation !== undefined) {
     if (sort === "cmc") {
@@ -597,7 +601,7 @@ export function rebuildWorkspaceZone(
   const writeColumn = (ids: string[], column: number, row: number) => {
     if (permutation !== undefined) {
       const physical = ids.filter((id) => permutation.has(id));
-      const rank = (id: string) => groupRanks.get(id) ?? groupRanks.size;
+      const rank = (id: string) => column === removalColumn ? 0 : groupRanks.get(id) ?? groupRanks.size;
       physical.sort((left, right) =>
         rank(left) - rank(right) || (permutation.get(left) ?? 0) - (permutation.get(right) ?? 0));
       // Keep supplemental entries and virtual basics in their existing slots.
@@ -612,13 +616,13 @@ export function rebuildWorkspaceZone(
     const boardGroups = axisGroups(sort, poolGroups).flatMap((group) => {
       const bundles = group.cards.flatMap((entry) => {
         const ids = entry.instance_ids.filter((instanceId) => (
-          poolIds.has(instanceId) && affectedIds.has(instanceId)
+          poolIds.has(instanceId) && affectedIds.has(instanceId) && !isRemoval(instanceId)
         ));
         return ids.length === 0 ? [] : [ids];
       });
       return bundles.length === 0 ? [] : [{ group, bundles, columns: [] }];
     });
-    allocateGroups(boardGroups, columnCount);
+    allocateGroups(boardGroups, regularColumnCount);
     const columns: Partial<Record<DraftPoolGroupKind, number>> = {};
     for (const { group, columns: allocated } of boardGroups) {
       sortColumns.set(group.kind, allocated);
@@ -631,15 +635,21 @@ export function rebuildWorkspaceZone(
 
   for (let row = 0; row < rowCount; row += 1) {
     const rowIds = new Set([...affectedIds].filter((instanceId) => rowFor(instanceId) === row));
+    if (removalColumn !== undefined) {
+      const removalIds = [...rowIds].filter(isRemoval)
+        .sort((left, right) => compareInstanceIds(left, right, ranks));
+      removalIds.forEach((id) => rowIds.delete(id));
+      writeColumn(removalIds, removalColumn, row);
+    }
     if (effective.sort === "cmc") {
-      const columnIds = Array.from({ length: effective.columnCount }, () => [] as string[]);
+      const columnIds = Array.from({ length: regularColumnCount }, () => [] as string[]);
       [...rowIds]
         .sort((left, right) => compareInstanceIds(left, right, ranks))
         .forEach((instanceId) => {
           const card = poolById.get(instanceId);
           const column = card === undefined
-            ? effective.columnCount - 1
-            : manaValueColumn(card.cmc, effective.columnCount);
+            ? regularColumnCount - 1
+            : manaValueColumn(card.cmc, regularColumnCount);
           columnIds[column].push(instanceId);
         });
       columnIds.forEach((ids, column) => writeColumn(ids, column, row));
@@ -660,7 +670,7 @@ export function rebuildWorkspaceZone(
       columns.push(...(sortColumns.get(group.kind) ?? []));
     });
 
-    const columnIds = Array.from({ length: effective.columnCount }, () => [] as string[]);
+    const columnIds = Array.from({ length: regularColumnCount }, () => [] as string[]);
     for (const { bundles, columns } of allocatable) {
       const quotient = Math.floor(bundles.length / columns.length);
       const remainder = bundles.length % columns.length;
@@ -678,7 +688,7 @@ export function rebuildWorkspaceZone(
       .map((basic) => basic.instanceId)
       .filter((instanceId) => rowIds.has(instanceId))
       .sort((left, right) => compareInstanceIds(left, right, ranks));
-    columnIds[effective.columnCount - 1].push(...missingAdapterIds, ...virtualIds);
+    columnIds[regularColumnCount - 1].push(...missingAdapterIds, ...virtualIds);
 
     columnIds.forEach((ids, column) => writeColumn(ids, column, row));
   }

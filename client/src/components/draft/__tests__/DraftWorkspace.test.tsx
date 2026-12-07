@@ -4,6 +4,7 @@ import {
   cleanup,
   fireEvent,
   render,
+  renderHook,
   screen,
   waitFor,
   within,
@@ -20,6 +21,8 @@ import {
   type DraftWorkspaceDragController,
   type WorkspaceDragSource,
 } from "../workspace/useDraftWorkspaceDrag";
+import { usePoolOrdering } from "../workspace/usePoolOrdering";
+import { PoolOrderingControls } from "../workspace/PoolOrderingControls";
 import type { DraftWorkspaceState } from "../workspace/types";
 import {
   createDefaultDraftWorkspacePreferences,
@@ -304,8 +307,8 @@ function preferences(
     ...defaults,
     explicitView: "board",
     sideboardCollapsed: false,
-    deck: { ...defaults.deck, sort: "cmc", order: "none", columnCount: 4, rows: "one" },
-    sideboard: { ...defaults.sideboard, sort: "cmc", order: "none", columnCount: 2, rows: "one" },
+    deck: { ...defaults.deck, sort: "cmc", order: "none", separateRemoval: false, columnCount: 4, rows: "one" },
+    sideboard: { ...defaults.sideboard, sort: "cmc", order: "none", separateRemoval: false, columnCount: 2, rows: "one" },
     ...overrides,
   };
 }
@@ -473,7 +476,7 @@ describe("draft workspace shell", () => {
     const cards = [card("deck"), card("side")];
     const preferenceChanges = vi.fn();
     const initialPreferences = preferences({
-      deck: { sort: "cmc", order: "none", columnCount: 7, rows: "two", showHeaders: false },
+      deck: { sort: "cmc", order: "none", separateRemoval: false, columnCount: 7, rows: "two", showHeaders: false },
       sideboardCollapsed: true,
     });
     const { container } = render(
@@ -2814,7 +2817,7 @@ describe("draft workspace shell", () => {
           high: { zone: "deck", row: 0, column: 1, order: 0 },
         })}
         initialPreferences={preferences({
-          deck: { sort: "rarity", order: "none", columnCount: 2, rows: "one", showHeaders: true },
+          deck: { sort: "rarity", order: "none", separateRemoval: false, columnCount: 2, rows: "one", showHeaders: true },
         })}
         workspaceChanges={workspaceChanges}
         preferenceChanges={preferenceChanges}
@@ -2935,8 +2938,8 @@ describe("draft workspace shell", () => {
     const cards = [card("moving")];
     const workspaceChanges = vi.fn();
     const twoRowDeck = preferences({
-      deck: { sort: "cmc", order: "none", columnCount: 4, rows: "two", showHeaders: true },
-      sideboard: { sort: "color", order: "none", columnCount: 2, rows: "one", showHeaders: true },
+      deck: { sort: "cmc", order: "none", separateRemoval: false, columnCount: 4, rows: "two", showHeaders: true },
+      sideboard: { sort: "color", order: "none", separateRemoval: false, columnCount: 2, rows: "one", showHeaders: true },
     });
     render(
       <StatefulWorkspace
@@ -2962,8 +2965,8 @@ describe("draft workspace shell", () => {
     const cards = [card("moving")];
     const workspaceChanges = vi.fn();
     const asymmetric = preferences({
-      deck: { sort: "cmc", order: "none", columnCount: 2, rows: "two", showHeaders: true },
-      sideboard: { sort: "color", order: "none", columnCount: 4, rows: "one", showHeaders: true },
+      deck: { sort: "cmc", order: "none", separateRemoval: false, columnCount: 2, rows: "two", showHeaders: true },
+      sideboard: { sort: "color", order: "none", separateRemoval: false, columnCount: 4, rows: "one", showHeaders: true },
     });
     render(
       <StatefulWorkspace
@@ -3448,7 +3451,7 @@ describe("explicit workspace ordering and filters", () => {
         initialWorkspace={initial}
         initialPreferences={preferences({
           explicitView: compact ? "compact" : "board",
-          deck: { ...preferences().deck, sort: "color", order: "cmc" },
+          deck: { ...preferences().deck, sort: "color", order: "cmc", separateRemoval: false },
         })}
         workspaceChanges={workspaceChanges}
         preferenceChanges={preferenceChanges}
@@ -3460,6 +3463,158 @@ describe("explicit workspace ordering and filters", () => {
     const sideboard = within(rendered.container.querySelector<HTMLElement>('[data-zone="sideboard"]')!);
     return { ...rendered, deck, sideboard, workspaceChanges, preferenceChanges };
   }
+
+  describe("removal pile", () => {
+    const removalPool = [
+      { ...card("low", "Low", "TST", "1", 1), limited_removal: true },
+      { ...card("high", "High", "TST", "2", 5), limited_removal: true },
+      { ...card("regular", "Regular", "TST", "3", 4), limited_removal: false },
+    ];
+
+    function removalBoard(sort: "cmc" | "color") {
+      const workspaceChanges = vi.fn();
+      vi.spyOn(DraftAdapter.prototype, "orderPoolListing").mockResolvedValue(["high", "regular", "low"]);
+      const { container } = render(<StatefulWorkspace
+        cards={removalPool}
+        initialWorkspace={state(Object.fromEntries(removalPool.map((entry, order) => [
+          entry.instance_id, { zone: "deck", row: 0, column: 0, order },
+        ])))}
+        initialPreferences={preferences({ deck: { ...preferences().deck, sort, order: "name" } })}
+        workspaceChanges={workspaceChanges}
+        responsiveLayout="desktop"
+        responsiveContext="builder"
+      />);
+      const deck = within(container.querySelector<HTMLElement>('[data-zone="deck"]')!);
+      return {
+        deck, workspaceChanges,
+        column: (index: number) => within(container.querySelector<HTMLElement>(`[data-zone="deck"] [data-board-column="${index}"]`)!),
+        toggle: () => fireEvent.click(deck.getByRole("checkbox", { name: "Removal pile" })),
+        move: (name: string, direction: "Left" | "Right") => fireEvent.keyDown(
+          deck.getByRole("button", { name: `Inspect ${name}` }), { ctrlKey: true, key: `Arrow${direction}` },
+        ),
+      };
+    }
+
+    it.each(["cmc", "color"] as const)("sorts removal by the secondary order under %s and clears the header on resize", async (sort) => {
+      const { deck, column, toggle, workspaceChanges } = removalBoard(sort);
+      toggle();
+      await waitFor(() => expect(column(3).getByText("Removal")).toBeVisible());
+      expect(lastWorkspaceChange(workspaceChanges).placements).toMatchObject({
+        high: { column: 3, order: 0 }, low: { column: 3, order: 1 },
+        regular: { column: sort === "cmc" ? 2 : 0 },
+      });
+      fireEvent.click(deck.getByRole("button", { name: "Remove final column" }));
+      expect(deck.queryByText("Removal")).toBeNull();
+      fireEvent.click(deck.getByRole("button", { name: "Add column" }));
+      expect(deck.queryByText("Removal")).toBeNull();
+      expect(lastWorkspaceChange(workspaceChanges).placements.low.column).toBe(sort === "cmc" ? 1 : 0);
+
+      toggle();
+      await waitFor(() => expect(deck.getByRole("checkbox", { name: "Removal pile" })).not.toBeChecked());
+      expect(deck.queryByText("Removal")).toBeNull();
+    });
+
+    it.each(["mixed", "empty"] as const)("falls back to ordinary headers when edits leave a %s removal column", async (edit) => {
+      const { deck, toggle, move, workspaceChanges } = removalBoard("cmc");
+      toggle();
+      await waitFor(() => expect(deck.getByText("Removal")).toBeVisible());
+      if (edit === "mixed") {
+        move("Regular", "Right");
+        expect(lastWorkspaceChange(workspaceChanges).placements.regular.column).toBe(3);
+      } else {
+        move("Low", "Left");
+        expect(deck.getByText("Removal")).toBeVisible();
+        move("High", "Left");
+        expect(lastWorkspaceChange(workspaceChanges).placements.high.column).toBe(2);
+        expect(lastWorkspaceChange(workspaceChanges).placements.low.column).toBe(2);
+      }
+      expect(deck.queryByText("Removal")).toBeNull();
+    });
+
+    it("toggles off into an ordinary re-sort and drops the local column record", async () => {
+      const { deck, toggle, workspaceChanges } = removalBoard("cmc");
+      toggle();
+      await waitFor(() => expect(deck.getByText("Removal")).toBeVisible());
+      expect(lastWorkspaceChange(workspaceChanges)).not.toHaveProperty("removalColumns");
+      toggle();
+      await waitFor(() => expect(deck.getByRole("checkbox", { name: "Removal pile" })).not.toBeChecked());
+      expect(deck.queryByText("Removal")).toBeNull();
+      expect(lastWorkspaceChange(workspaceChanges).placements.low.column).toBe(1);
+    });
+
+    it("uses the compact popover to turn on a separate Removal section", async () => {
+      vi.spyOn(DraftAdapter.prototype, "orderPoolListing").mockResolvedValue(["high", "regular", "low"]);
+      render(<StatefulWorkspace
+        cards={removalPool}
+        initialWorkspace={state(Object.fromEntries(removalPool.map((entry, order) => [
+          entry.instance_id, { zone: "deck", row: 0, column: 0, order },
+        ])))}
+        initialPreferences={preferences({
+          explicitView: "compact", deck: { ...preferences().deck, sort: "color", order: "name" },
+        })}
+        responsiveLayout="phone-portrait"
+        responsiveContext="builder"
+      />);
+      fireEvent.click(screen.getByRole("button", { name: "Group by" }));
+      fireEvent.click(screen.getByRole("checkbox", { name: "Removal pile" }));
+      await waitFor(() => expect(screen.getByText("Removal (2)")).toBeVisible());
+      const section = screen.getByText("Removal (2)").closest("section")!;
+      expect(within(section).getAllByRole("button", { name: /^(High|Low)$/ }).map((button) => button.textContent))
+        .toEqual(["High", "Low"]);
+    });
+
+    it("disables the removal control below two logical columns", () => {
+      const onChange = vi.fn();
+      render(<PoolOrderingControls
+        value={preferences().deck}
+        hasRarity
+        columnCount={1}
+        hasClassifiedCards
+        onChange={onChange}
+      />);
+      const control = screen.getByRole("checkbox", { name: "Removal pile" });
+      expect(control).toBeDisabled();
+      expect(control).toHaveAccessibleDescription("Requires at least two columns.");
+    });
+
+    it.each(["preferences-only change", "pick arrival", "drag start"] as const)(
+      "invalidates a pending removal re-sort on a %s",
+      async (edit) => {
+        const request = pendingOrder();
+        vi.spyOn(DraftAdapter.prototype, "orderPoolListing").mockReturnValue(request.promise);
+        const original = preferences();
+        const onWorkspaceChange = vi.fn();
+        const onPreferencesChange = vi.fn();
+        const input: Parameters<typeof usePoolOrdering>[0] = {
+          preferences: original, pool: removalPool, groups: groups(removalPool), locked: false,
+          workspace: state(Object.fromEntries(removalPool.map((entry, order) => [
+            entry.instance_id, { zone: "deck", row: 0, column: 0, order },
+          ]))),
+          view: "board", compactZone: "deck", available: { deck: true, sideboard: true },
+          onWorkspaceChange, onPreferencesChange,
+        };
+        const { result, rerender } = renderHook(usePoolOrdering, { initialProps: input });
+        void result.current.resortZone("deck", { sort: "cmc", order: "name", separateRemoval: true });
+        if (edit === "preferences-only change") {
+          rerender({ ...input, preferences: { ...original, deck: { ...original.deck, separateRemoval: true } } });
+        } else if (edit === "pick arrival") {
+          rerender({ ...input, pool: [...removalPool, card("picked")] });
+        } else {
+          rerender({ ...input, draggingFrom: "deck" });
+        }
+        await act(async () => request.resolve(["high", "regular", "low"]));
+        expect(onWorkspaceChange).not.toHaveBeenCalled();
+        expect(onPreferencesChange).not.toHaveBeenCalled();
+        expect(result.current.removalColumns.deck).toBeUndefined();
+      },
+    );
+
+    it("explains why an unclassified pool cannot be separated", () => {
+      const { deck } = setup();
+      expect(deck.getByRole("checkbox", { name: "Removal pile" })).toBeDisabled();
+      expect(deck.getByText("Removal classification is unavailable for this pool.")).toBeVisible();
+    });
+  });
 
   it("commits a same-key re-sort and Reset from defaults", async () => {
     const order = vi.spyOn(DraftAdapter.prototype, "orderPoolListing").mockResolvedValue(["b", "a"]);
@@ -3474,7 +3629,7 @@ describe("explicit workspace ordering and filters", () => {
     fireEvent.click(screen.getByRole("button", { name: "Reset" }));
     await waitFor(() => expect(preferenceChanges).toHaveBeenCalledTimes(2));
     expect(order).toHaveBeenCalledTimes(2);
-    expect(preferenceChanges.mock.lastCall?.[0].deck).toMatchObject({ sort: "color", order: "cmc" });
+    expect(preferenceChanges.mock.lastCall?.[0].deck).toMatchObject({ sort: "color", order: "cmc", separateRemoval: false });
   });
 
   it("swaps the axes on collisions and skips the engine when order is None", async () => {
@@ -3483,17 +3638,17 @@ describe("explicit workspace ordering and filters", () => {
     fireEvent.click(deck.getByRole("button", { name: "Group by" }));
     fireEvent.click(screen.getByRole("option", { name: "Mana value" }));
     await waitFor(() => expect(preferenceChanges.mock.lastCall?.[0].deck)
-      .toMatchObject({ sort: "cmc", order: "color" }));
+      .toMatchObject({ sort: "cmc", order: "color", separateRemoval: false }));
     expect(order).toHaveBeenLastCalledWith(cards.slice(0, 2), "color");
 
     fireEvent.click(deck.getByRole("button", { name: "Swap grouping and order" }));
     await waitFor(() => expect(preferenceChanges.mock.lastCall?.[0].deck)
-      .toMatchObject({ sort: "color", order: "cmc" }));
+      .toMatchObject({ sort: "color", order: "cmc", separateRemoval: false }));
     expect(order).toHaveBeenCalledTimes(2);
 
     fireEvent.click(deck.getByRole("button", { name: "Then order by" }));
     fireEvent.click(screen.getByRole("option", { name: "None" }));
-    expect(preferenceChanges.mock.lastCall?.[0].deck).toMatchObject({ sort: "color", order: "none" });
+    expect(preferenceChanges.mock.lastCall?.[0].deck).toMatchObject({ sort: "color", order: "none", separateRemoval: false });
     expect(order).toHaveBeenCalledTimes(2);
     expect(lastWorkspaceChange(workspaceChanges).placements.a.order).toBe(0);
   });

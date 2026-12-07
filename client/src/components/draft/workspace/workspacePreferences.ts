@@ -4,7 +4,7 @@ import { DRAFT_WORKSPACE_COLUMN_MAX, DRAFT_WORKSPACE_COLUMN_MIN } from "./types"
 
 export { DRAFT_WORKSPACE_COLUMN_MAX, DRAFT_WORKSPACE_COLUMN_MIN };
 
-export const DRAFT_WORKSPACE_PREFERENCES_SCHEMA_VERSION = 4 as const;
+export const DRAFT_WORKSPACE_PREFERENCES_SCHEMA_VERSION = 5 as const;
 export const DRAFT_WORKSPACE_BOARD_BREAKPOINT_PX = 1024;
 export const DRAFT_WORKSPACE_PACK_SCALE_DEFAULT = 1.65;
 export const DRAFT_WORKSPACE_PACK_SCALE_MIN = 0.4;
@@ -41,9 +41,9 @@ export type ResponsiveDraftLayout =
   | "desktop";
 export type DraftBoardSort = "cmc" | "color" | "rarity" | "type";
 export type DraftBoardOrder = DraftBoardSort | "name" | "none";
-export type DraftBoardOrdering = Pick<DraftBoardPreferences, "sort" | "order">;
+export type DraftBoardOrdering = Pick<DraftBoardPreferences, "sort" | "order" | "separateRemoval">;
 
-export const DEFAULT_BOARD_ORDERING = { sort: "color", order: "cmc" } as const;
+export const DEFAULT_BOARD_ORDERING = { sort: "color", order: "cmc", separateRemoval: false } as const;
 
 export function resolveBoardOrdering(
   ordering: DraftBoardOrdering,
@@ -51,7 +51,7 @@ export function resolveBoardOrdering(
 ): DraftBoardOrdering {
   const sort = !hasRarity && ordering.sort === "rarity" ? DEFAULT_BOARD_ORDERING.sort : ordering.sort;
   const order = !hasRarity && ordering.order === "rarity" ? DEFAULT_BOARD_ORDERING.order : ordering.order;
-  return { sort, order: sort === order ? (sort === "cmc" ? "color" : "cmc") : order };
+  return { sort, order: sort === order ? (sort === "cmc" ? "color" : "cmc") : order, separateRemoval: ordering.separateRemoval };
 }
 
 export type DraftBoardRows = "one" | "two";
@@ -60,6 +60,7 @@ export type DraftCardPreviewMode = "none" | CardPreviewMode;
 export interface DraftBoardPreferences {
   sort: DraftBoardSort;
   order: DraftBoardOrder;
+  separateRemoval: boolean;
   columnCount: number;
   rows: DraftBoardRows;
   showHeaders: boolean;
@@ -167,8 +168,9 @@ export function repairDraftWorkspacePileScale(value: unknown): number {
 function repairBoardPreferences(
   value: unknown,
   defaults: Readonly<DraftBoardPreferences>,
-  legacy = true,
+  version = 3,
 ): DraftBoardPreferences {
+  const legacy = version < 4;
   const fallbackSort = legacy ? "cmc" : defaults.sort;
   if (!isRecord(value)) return legacy ? { ...defaults, sort: "cmc", order: "color" } : { ...defaults };
   const sort = isDraftBoardSort(value.sort) ? value.sort : fallbackSort;
@@ -176,7 +178,7 @@ function repairBoardPreferences(
     ? value.order
     : sort === "cmc" ? "color" : "cmc";
   return {
-    ...resolveBoardOrdering({ sort, order }, true),
+    ...resolveBoardOrdering({ sort, order, separateRemoval: version >= 5 && value.separateRemoval === true }, true),
     columnCount: clampColumnCount(value.columnCount, defaults.columnCount),
     rows: isDraftBoardRows(value.rows) ? value.rows : defaults.rows,
     showHeaders: typeof value.showHeaders === "boolean" ? value.showHeaders : defaults.showHeaders,
@@ -276,7 +278,7 @@ export function repairDraftWorkspacePreferences(value: unknown): DraftWorkspaceP
       sideboard: repairBoardPreferences(value.sideboard, SIDEBOARD_DEFAULTS),
     };
   }
-  if (value.schemaVersion !== 3 && value.schemaVersion !== DRAFT_WORKSPACE_PREFERENCES_SCHEMA_VERSION) {
+  if (value.schemaVersion !== 3 && value.schemaVersion !== 4 && value.schemaVersion !== DRAFT_WORKSPACE_PREFERENCES_SCHEMA_VERSION) {
     return createDefaultDraftWorkspacePreferences();
   }
 
@@ -296,8 +298,8 @@ export function repairDraftWorkspacePreferences(value: unknown): DraftWorkspaceP
       : true,
     phoneDeckVisualColumnCaps: repairPhoneDeckVisualColumnCaps(value.phoneDeckVisualColumnCaps),
     tabletDeckVisualColumnCaps: repairTabletDeckVisualColumnCaps(value.tabletDeckVisualColumnCaps),
-    deck: repairBoardPreferences(value.deck, DECK_DEFAULTS, value.schemaVersion === 3),
-    sideboard: repairBoardPreferences(value.sideboard, SIDEBOARD_DEFAULTS, value.schemaVersion === 3),
+    deck: repairBoardPreferences(value.deck, DECK_DEFAULTS, value.schemaVersion),
+    sideboard: repairBoardPreferences(value.sideboard, SIDEBOARD_DEFAULTS, value.schemaVersion),
   };
 }
 

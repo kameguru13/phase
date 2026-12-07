@@ -517,11 +517,12 @@ export function DraftWorkspace({
   const collapsedComposition = sideboardCollapsed || builderPhoneLayout || draftPhoneLayout || tabletLayout;
   const orderingAvailable = {
     deck: renderedView === "board" || desktopWorkspace || showDeckContents,
-    sideboard: !collapsedComposition,
+    sideboard: renderedView === "compact" ? showDeckContents || desktopWorkspace : !collapsedComposition,
   };
   const activeDrag = dragController?.dragPreview?.source;
-  const { resortZone, compactRanks, publishWorkspace, publishPreferences } = usePoolOrdering({
-    available: orderingAvailable, pool, groups: poolGroups, workspace: normalized, preferences, view: renderedView,
+  const compactZone = filter === "sideboard" ? "sideboard" : "deck";
+  const { resortZone, compactRanks, removalColumns, publishWorkspace, publishPreferences } = usePoolOrdering({
+    available: orderingAvailable, pool, groups: poolGroups, workspace: normalized, preferences, view: renderedView, compactZone,
     locked: interactionLocked, readLatest: readLatestWorkspace, onWorkspaceChange, onPreferencesChange,
     draggingFrom: activeDrag?.kind === "workspace" ? activeDrag.canonicalTarget.zone : undefined,
     draggingTo: dragController?.activeTarget?.zone,
@@ -739,6 +740,7 @@ export function DraftWorkspace({
           cardPreviewHoverDelayMs={0}
           oppositeZonePreferences={preferences.sideboard}
           visiblePoolIds={visiblePoolIds}
+          removalColumn={removalColumns.deck}
           onResort={(next) => { void resortZone("deck", next); }}
           onWorkspaceChange={publishWorkspace}
           onPreferencesChange={(next) => setBoardPreferences("deck", next)}
@@ -789,11 +791,12 @@ export function DraftWorkspace({
                 workspace: normalized,
                 preferences: boardPreferences,
                 filter,
-                ordering: preferences.deck,
+                ordering: preferences[compactZone],
+                orderingZone: compactZone,
                 permutation: compactRanks,
                 visiblePoolIds,
                 interactionLocked,
-                onResort: (next) => { void resortZone("deck", next); },
+                onResort: (next) => { void resortZone(compactZone, next); },
                 onFilterChange: setFilter,
                 onWorkspaceChange: (next) => { if (!interactionLocked) publishWorkspace(next); },
                 compactPrimaryControls: <>{filterControl("deck")}{compactBuilderPrimaryControls}</>,
@@ -830,11 +833,12 @@ export function DraftWorkspace({
                 workspace: normalized,
                 preferences: boardPreferences,
                 filter,
-                ordering: preferences.deck,
+                ordering: preferences[compactZone],
+                orderingZone: compactZone,
                 permutation: compactRanks,
                 visiblePoolIds,
                 interactionLocked,
-                onResort: (next) => { void resortZone("deck", next); },
+                onResort: (next) => { void resortZone(compactZone, next); },
                 onFilterChange: setFilter,
                 onWorkspaceChange: (next) => { if (!interactionLocked) publishWorkspace(next); },
                 compactPrimaryControls: <>{filterControl("deck")}{compactBuilderPrimaryControls}</>,
@@ -991,6 +995,7 @@ export function DraftWorkspace({
             cardPreviewHoverDelayMs={0}
             oppositeZonePreferences={preferences.deck}
             visiblePoolIds={visiblePoolIds}
+            removalColumn={removalColumns.sideboard}
             onResort={(next) => { void resortZone("sideboard", next); }}
             onWorkspaceChange={publishWorkspace}
             onPreferencesChange={(next) => setBoardPreferences("sideboard", next)}

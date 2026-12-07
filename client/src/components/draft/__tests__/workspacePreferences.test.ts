@@ -54,7 +54,7 @@ describe("workspace preferences", () => {
     });
 
     expect(repaired).toEqual({
-      schemaVersion: 4,
+      schemaVersion: 5,
       explicitView: "board",
       cardPreviewMode: "none",
       packScale: 2.9,
@@ -63,8 +63,8 @@ describe("workspace preferences", () => {
       builderPhoneSideboardCollapsed: false,
       phoneDeckVisualColumnCaps: { portrait: 1, landscape: 10 },
       tabletDeckVisualColumnCaps: { portrait: 1, landscape: 10 },
-      deck: { sort: "type", order: "cmc", columnCount: 2, rows: "two", showHeaders: false },
-      sideboard: { sort: "cmc", order: "color", columnCount: 20, rows: "one", showHeaders: true },
+      deck: { sort: "type", order: "cmc", separateRemoval: false, columnCount: 2, rows: "two", showHeaders: false },
+      sideboard: { sort: "cmc", order: "color", separateRemoval: false, columnCount: 20, rows: "one", showHeaders: true },
     });
   });
 
@@ -125,7 +125,7 @@ describe("workspace preferences", () => {
     const first = createDefaultDraftWorkspacePreferences();
     const second = createDefaultDraftWorkspacePreferences();
     expect(first).toEqual({
-      schemaVersion: 4,
+      schemaVersion: 5,
       explicitView: null,
       cardPreviewMode: "none",
       packScale: DRAFT_WORKSPACE_PACK_SCALE_DEFAULT,
@@ -134,8 +134,8 @@ describe("workspace preferences", () => {
       builderPhoneSideboardCollapsed: true,
       phoneDeckVisualColumnCaps: { portrait: 3, landscape: 5 },
       tabletDeckVisualColumnCaps: { portrait: 3, landscape: 5 },
-      deck: { sort: "color", order: "cmc", columnCount: 7, rows: "one", showHeaders: true },
-      sideboard: { sort: "color", order: "cmc", columnCount: 6, rows: "one", showHeaders: true },
+      deck: { sort: "color", order: "cmc", separateRemoval: false, columnCount: 7, rows: "one", showHeaders: true },
+      sideboard: { sort: "color", order: "cmc", separateRemoval: false, columnCount: 6, rows: "one", showHeaders: true },
     });
     expect(first.deck).not.toBe(second.deck);
     expect(first.sideboard).not.toBe(second.sideboard);
@@ -180,7 +180,7 @@ describe("workspace preferences", () => {
       deck: { sort: "type", columnCount: 4, rows: "two", showHeaders: false },
       sideboard: { sort: "color", columnCount: 8, rows: "one", showHeaders: true },
     })).toEqual({
-      schemaVersion: 4,
+      schemaVersion: 5,
       explicitView: "board",
       cardPreviewMode: "follow",
       packScale: 1.8,
@@ -189,8 +189,8 @@ describe("workspace preferences", () => {
       builderPhoneSideboardCollapsed: true,
       phoneDeckVisualColumnCaps: { portrait: 3, landscape: 5 },
       tabletDeckVisualColumnCaps: { portrait: 3, landscape: 5 },
-      deck: { sort: "type", order: "cmc", columnCount: 4, rows: "two", showHeaders: false },
-      sideboard: { sort: "color", order: "cmc", columnCount: 8, rows: "one", showHeaders: true },
+      deck: { sort: "type", order: "cmc", separateRemoval: false, columnCount: 4, rows: "two", showHeaders: false },
+      sideboard: { sort: "color", order: "cmc", separateRemoval: false, columnCount: 8, rows: "one", showHeaders: true },
     });
 
     expect(repairDraftWorkspacePreferences({
@@ -204,7 +204,7 @@ describe("workspace preferences", () => {
       deck: { sort: "cmc", columnCount: 7, rows: "one", showHeaders: true },
       sideboard: { sort: "cmc", columnCount: 6, rows: "one", showHeaders: true },
     })).toMatchObject({
-      schemaVersion: 4,
+      schemaVersion: 5,
       phoneDeckVisualColumnCaps: { portrait: 2, landscape: 5 },
       tabletDeckVisualColumnCaps: { portrait: 2, landscape: 5 },
     });
@@ -222,11 +222,29 @@ describe("workspace preferences", () => {
     });
   });
 
+  it("repairs v4 to v5 with independent sort and order and removal disabled", () => {
+    const defaults = createDefaultDraftWorkspacePreferences();
+    const v4 = {
+      ...defaults, schemaVersion: 4,
+      deck: { sort: "rarity", order: "none", columnCount: 4, rows: "two", showHeaders: false },
+      sideboard: { sort: "cmc", order: "name", columnCount: 9, rows: "one", showHeaders: true },
+    };
+    const repaired = repairDraftWorkspacePreferences(v4);
+    expect(repaired).toEqual({
+      ...v4, schemaVersion: 5,
+      deck: { ...v4.deck, separateRemoval: false },
+      sideboard: { ...v4.sideboard, separateRemoval: false },
+    });
+    expect(repairDraftWorkspacePreferences({
+      ...repaired, sideboard: { ...repaired.sideboard, separateRemoval: true },
+    }).sideboard.separateRemoval).toBe(true);
+  });
+
   it("falls back independently when a workspace does not offer rarity", () => {
-    expect(resolveBoardOrdering({ sort: "rarity", order: "name" }, false)).toEqual({ sort: "color", order: "name" });
-    expect(resolveBoardOrdering({ sort: "type", order: "rarity" }, false)).toEqual({ sort: "type", order: "cmc" });
-    expect(resolveBoardOrdering({ sort: "cmc", order: "rarity" }, false)).toEqual({ sort: "cmc", order: "color" });
-    expect(resolveBoardOrdering({ sort: "rarity", order: "type" }, true)).toEqual({ sort: "rarity", order: "type" });
+    expect(resolveBoardOrdering({ sort: "rarity", order: "name", separateRemoval: false }, false)).toEqual({ sort: "color", order: "name", separateRemoval: false });
+    expect(resolveBoardOrdering({ sort: "type", order: "rarity", separateRemoval: false }, false)).toEqual({ sort: "type", order: "cmc", separateRemoval: false });
+    expect(resolveBoardOrdering({ sort: "cmc", order: "rarity", separateRemoval: false }, false)).toEqual({ sort: "cmc", order: "color", separateRemoval: false });
+    expect(resolveBoardOrdering({ sort: "rarity", order: "type", separateRemoval: false }, true)).toEqual({ sort: "rarity", order: "type", separateRemoval: false });
   });
 
   it("loads v3 board orders independently and retains the other preferences", () => {
@@ -241,9 +259,9 @@ describe("workspace preferences", () => {
     localStorage.setItem(DRAFT_WORKSPACE_PREFERENCES_KEY, JSON.stringify(v3));
     expect(loadDraftWorkspacePreferences()).toEqual({
       ...v3,
-      schemaVersion: 4,
-      deck: { ...v3.deck, order: "color" },
-      sideboard: { ...v3.sideboard, order: "cmc" },
+      schemaVersion: 5,
+      deck: { ...v3.deck, order: "color", separateRemoval: false },
+      sideboard: { ...v3.sideboard, order: "cmc", separateRemoval: false },
     });
   });
 

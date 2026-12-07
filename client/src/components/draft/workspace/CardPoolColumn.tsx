@@ -43,6 +43,7 @@ interface CardPoolColumnProps {
   draggedSourceInstanceId?: string;
   dragProjection?: WorkspaceDragProjection;
   showHeader: boolean;
+  removalHeader?: boolean;
   canRemove: boolean;
   registerCard(instanceId: string): RefCallback<HTMLButtonElement>;
   registerHeader(column: number): RefCallback<HTMLElement>;
@@ -146,6 +147,7 @@ export function CardPoolColumn({
   draggedSourceInstanceId,
   dragProjection,
   showHeader,
+  removalHeader,
   canRemove,
   registerCard,
   registerHeader,
@@ -156,7 +158,8 @@ export function CardPoolColumn({
   onCardKeyDown,
 }: CardPoolColumnProps) {
   const { t, i18n } = useTranslation("draft");
-  const labels = column.header.descriptors.map((descriptor) => descriptorLabel(descriptor, t));
+  const removalLabel = t("workspace.removalPile.heading");
+  const labels = removalHeader ? [removalLabel] : column.header.descriptors.map((descriptor) => descriptorLabel(descriptor, t));
   const labelList = new (Intl as IntlWithListFormat).ListFormat(i18n.language, {
     style: "long",
     type: "conjunction",
@@ -207,7 +210,10 @@ export function CardPoolColumn({
           aria-label={headerName}
         >
           <span data-card-count aria-hidden="true" className={`shrink-0 font-mono tabular-nums text-fg ${compactPhoneDraft ? "text-xs" : "text-sm"}`}>{column.header.count}</span>
-          {visualDescriptor !== null && (
+          {removalHeader && (
+            <span data-sort-designation className="truncate" title={removalLabel}>{removalLabel}</span>
+          )}
+          {!removalHeader && visualDescriptor !== null && (
             <span
               data-sort-designation
               className="absolute left-1/2 inline-flex max-w-[calc(100%-4rem)] -translate-x-1/2 items-center justify-center overflow-hidden"

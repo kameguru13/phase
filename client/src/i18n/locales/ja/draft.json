@@ -250,6 +250,7 @@
     }
   },
   "workspace": {
+    "removalPile": {"label": "除去の山", "heading": "除去", "needsColumns": "列が2つ以上必要です。", "unavailable": "このカードプールでは除去の分類を利用できません。"},
     "locked": "ピック処理中です。",
     "shell": {
       "label": "デッキ構築エリア",

@@ -705,6 +705,7 @@
     "yourTurn": "轮到你 — 牌堆 {{index}}"
   },
   "workspace": {
+    "removalPile": {"label": "去除牌堆", "heading": "去除", "needsColumns": "至少需要两列。", "unavailable": "此牌池没有可用的去除分类。"},
     "announcement": {
       "columnRemoved": "已移除列 {{column}} 并重建牌板。",
       "moved": "已将 {{card}} 移到 {{zone}}，列 {{column}}，位置 {{position}}。"
