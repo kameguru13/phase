@@ -930,7 +930,7 @@ impl CardDatabase {
     /// The faces stored under `face`'s oracle id, in `oracle_id_index` order;
     /// just `face` when it has no oracle id or none of that id's keys is
     /// indexed.
-    fn faces_of_card<'a>(&'a self, face: &'a CardFace) -> Vec<&'a CardFace> {
+    pub(crate) fn faces_of_card<'a>(&'a self, face: &'a CardFace) -> Vec<&'a CardFace> {
         let siblings: Vec<&CardFace> = face
             .scryfall_oracle_id
             .as_deref()
