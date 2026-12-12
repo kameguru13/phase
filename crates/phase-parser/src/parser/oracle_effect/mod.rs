@@ -18884,7 +18884,8 @@ fn quantity_ref_reads_chain_local_result(reference: &QuantityRef) -> bool {
         QuantityRef::PlayerCount { filter } | QuantityRef::EventContextPlayerCount { filter } => {
             player_filter_reads_chain_local_result(filter)
         }
-        QuantityRef::HandSize { .. }
+        QuantityRef::InstructionResultAmount { .. }
+        | QuantityRef::HandSize { .. }
         | QuantityRef::LifeTotal { .. }
         | QuantityRef::GraveyardSize { .. }
         | QuantityRef::LifeAboveStarting
@@ -25564,7 +25565,7 @@ fn try_parse_for_each_counter_kind_adjust_target(text: &str) -> Option<ParsedEff
                 counter_type: Some(CounterType::Plus1Plus1),
                 count: QuantityExpr::Fixed { value: 1 },
                 target: TargetFilter::ParentTarget,
-                scope: EffectScope::Single,
+                scope: crate::types::ability::CounterRemovalScope::Single,
             },
         )
     };
@@ -28428,6 +28429,7 @@ fn parent_population_amount_is_plain(amount: &QuantityExpr) -> bool {
             | QuantityRef::TrackedSetSize
             | QuantityRef::FilteredTrackedSetSize { .. }
             | QuantityRef::ExiledFromHandThisResolution
+            | QuantityRef::InstructionResultAmount { .. }
             | QuantityRef::PreviousEffectAmount { .. }
             | QuantityRef::PreviousEffectCount
             | QuantityRef::LifeLost { .. }
@@ -32371,7 +32373,7 @@ fn replace_target_with_parent(effect: &mut Effect) {
         // target to rebind; a mass removal's population is not "it".
         Effect::PutCounter { target, .. }
         | Effect::RemoveCounter {
-            scope: EffectScope::Single,
+            scope: crate::types::ability::CounterRemovalScope::Single,
             target,
             ..
         }
@@ -40282,7 +40284,7 @@ fn inject_subject_target(effect: &mut Effect, subject: &SubjectPhraseAst, origin
         }
         // CR 122.1 + CR 115.10a: likewise only the single-scope counter removal.
         | Effect::RemoveCounter {
-            scope: EffectScope::Single,
+            scope: crate::types::ability::CounterRemovalScope::Single,
             target,
             ..
         }

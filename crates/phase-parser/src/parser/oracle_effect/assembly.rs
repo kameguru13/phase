@@ -3720,6 +3720,7 @@ pub(crate) fn assemble_effect_chain_with_provenance(
             (*id == clause_ir.id).then(|| {
                 let id = ReturnResultId(id.0);
                 match spec {
+                    InstructionResultRead::Amount => InstructionResultDeclaration::Amount(id),
                     InstructionResultRead::ZoneChanges(_) => {
                         InstructionResultDeclaration::ZoneChanges(id)
                     }

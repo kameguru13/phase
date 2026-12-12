@@ -9,7 +9,8 @@ use engine::game::scenario::{GameScenario, P0, P1};
 use engine::types::ability::{Effect, QuantityExpr, TargetRef};
 use engine::types::actions::GameAction;
 use engine::types::counter::CounterType;
-use engine::types::game_state::{CounterRemoveChoice, GameState, WaitingFor};
+use engine::types::game_state::CounterRemovalResponse;
+use engine::types::game_state::{CounterCostChoice, GameState, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::{ManaType, ManaUnit};
 use engine::types::phase::Phase;
@@ -89,7 +90,7 @@ fn rhys_parses_remove_any_number_as_up_to_sentinel_not_unimplemented() {
             counter_type,
             count,
             target,
-            scope: engine::types::ability::EffectScope::Single,
+            scope: engine::types::ability::CounterRemovalScope::Single,
         } => {
             assert_eq!(*counter_type, None, "untyped: any number of *counters*");
             // Positive reach guard: the "any number of" arm encodes UpTo over the
@@ -227,20 +228,24 @@ fn rhys_activated_ability_removes_chosen_counter_subset() {
                 // Available must expose both public per-type counts.
                 assert!(available
                     .iter()
-                    .any(|(ct, n)| *ct == CounterType::Plus1Plus1 && *n == 3));
-                assert!(available.iter().any(|(ct, n)| *ct == charge() && *n == 2));
+                    .any(|budget| budget.counters.contains(&(CounterType::Plus1Plus1, 3))));
+                assert!(available
+                    .iter()
+                    .any(|budget| budget.counters.contains(&(charge(), 2))));
                 runner
                     .act(GameAction::ChooseCountersToRemove {
-                        selections: vec![
-                            CounterRemoveChoice {
+                        response: CounterRemovalResponse::Remove(vec![
+                            CounterCostChoice {
+                                object_id: bearer,
                                 counter_type: CounterType::Plus1Plus1,
                                 count: 2,
                             },
-                            CounterRemoveChoice {
+                            CounterCostChoice {
+                                object_id: bearer,
                                 counter_type: charge(),
                                 count: 1,
                             },
-                        ],
+                        ]),
                     })
                     .expect("remove 2 of 3 +1/+1 and 1 of 2 charge");
             }
@@ -311,7 +316,9 @@ fn rhys_empty_selection_removes_nothing_and_finishes() {
             WaitingFor::RemoveCountersChoice { .. } => {
                 reached_prompt = true; // positive reach guard: not a vacuous negative
                 runner
-                    .act(GameAction::ChooseCountersToRemove { selections: vec![] })
+                    .act(GameAction::ChooseCountersToRemove {
+                        response: CounterRemovalResponse::Remove(vec![]),
+                    })
                     .expect("CR 107.1c: choosing zero is legal");
             }
             WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
@@ -421,13 +428,21 @@ fn tetravus_remove_all_counters_creates_that_many_tokens() {
                 removed = true;
                 let selections = available
                     .iter()
-                    .map(|(ct, n)| CounterRemoveChoice {
-                        counter_type: ct.clone(),
-                        count: *n,
+                    .flat_map(|budget| {
+                        budget
+                            .counters
+                            .iter()
+                            .map(move |(kind, count)| CounterCostChoice {
+                                object_id: budget.object_id,
+                                counter_type: kind.clone(),
+                                count: *count,
+                            })
                     })
                     .collect();
                 runner
-                    .act(GameAction::ChooseCountersToRemove { selections })
+                    .act(GameAction::ChooseCountersToRemove {
+                        response: CounterRemovalResponse::Remove(selections),
+                    })
                     .expect("remove all +1/+1 counters");
             }
             WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
@@ -467,7 +482,7 @@ fn ai_enumerates_counter_removal_candidates_including_decline() {
             counter_type: None,
             count: QuantityExpr::up_to(QuantityExpr::Fixed { value: -1 }),
             target: engine::types::ability::TargetFilter::SelfRef,
-            scope: engine::types::ability::EffectScope::Single,
+            scope: engine::types::ability::CounterRemovalScope::Single,
         },
         vec![TargetRef::Object(bearer)],
         bearer,
@@ -475,10 +490,12 @@ fn ai_enumerates_counter_removal_candidates_including_decline() {
     );
     runner.state_mut().waiting_for = WaitingFor::RemoveCountersChoice {
         player: P0,
-        source_id: bearer,
-        counter_type: None,
-        available: vec![(CounterType::Plus1Plus1, 2)],
+        available: vec![engine::types::game_state::CounterRemovalBudget {
+            object_id: bearer,
+            counters: vec![(CounterType::Plus1Plus1, 2)],
+        }],
         max_total: None,
+        result_producer: None,
         pending_effect: Box::new(pending),
     };
 
@@ -494,7 +511,7 @@ fn ai_enumerates_counter_removal_candidates_including_decline() {
     assert!(
         removals.iter().any(|a| matches!(
             a,
-            GameAction::ChooseCountersToRemove { selections } if selections.is_empty()
+            GameAction::ChooseCountersToRemove { response: CounterRemovalResponse::Remove(selections) } if selections.is_empty()
         )),
         "the decline (empty) selection must be offered (CR 107.1c)"
     );
@@ -623,7 +640,6 @@ fn hex_parasite_removes_up_to_x_counters_of_the_chosen_kinds() {
     let WaitingFor::RemoveCountersChoice {
         available,
         max_total,
-        source_id,
         ..
     } = runner.state().waiting_for.clone()
     else {
@@ -632,26 +648,35 @@ fn hex_parasite_removes_up_to_x_counters_of_the_chosen_kinds() {
             runner.state().waiting_for
         );
     };
-    assert_eq!(source_id, bearer, "the declared target");
+    assert!(available.iter().all(|row| row.object_id == bearer));
     assert_eq!(max_total, Some(2), "CR 107.3a: capped at the announced X");
     assert!(
-        available.contains(&(CounterType::Plus1Plus1, 2)),
+        available
+            .iter()
+            .any(|budget| budget.counters.contains(&(CounterType::Plus1Plus1, 2))),
         "{available:?}"
     );
-    assert!(available.contains(&(charge(), 1)), "{available:?}");
+    assert!(
+        available
+            .iter()
+            .any(|budget| budget.counters.contains(&(charge(), 1))),
+        "{available:?}"
+    );
 
     let prompt = runner.state().waiting_for.clone();
     let over_cap = runner.act(GameAction::ChooseCountersToRemove {
-        selections: vec![
-            CounterRemoveChoice {
+        response: CounterRemovalResponse::Remove(vec![
+            CounterCostChoice {
+                object_id: bearer,
                 counter_type: CounterType::Plus1Plus1,
                 count: 2,
             },
-            CounterRemoveChoice {
+            CounterCostChoice {
+                object_id: bearer,
                 counter_type: charge(),
                 count: 1,
             },
-        ],
+        ]),
     });
     assert!(over_cap.is_err(), "three counters exceed up to X = 2");
     assert_eq!(runner.state().waiting_for, prompt, "the prompt stays");
@@ -662,10 +687,11 @@ fn hex_parasite_removes_up_to_x_counters_of_the_chosen_kinds() {
 
     runner
         .act(GameAction::ChooseCountersToRemove {
-            selections: vec![CounterRemoveChoice {
+            response: CounterRemovalResponse::Remove(vec![CounterCostChoice {
+                object_id: bearer,
                 counter_type: CounterType::Plus1Plus1,
                 count: 1,
-            }],
+            }]),
         })
         .expect("CR 608.2d: one counter is fewer than X");
     settle(&mut runner);
@@ -711,16 +737,18 @@ fn hex_parasite_removes_one_counter_of_each_kind_within_x() {
     );
     runner
         .act(GameAction::ChooseCountersToRemove {
-            selections: vec![
-                CounterRemoveChoice {
+            response: CounterRemovalResponse::Remove(vec![
+                CounterCostChoice {
+                    object_id: bearer,
                     counter_type: CounterType::Plus1Plus1,
                     count: 1,
                 },
-                CounterRemoveChoice {
+                CounterCostChoice {
+                    object_id: bearer,
                     counter_type: charge(),
                     count: 1,
                 },
-            ],
+            ]),
         })
         .expect("two counters of two kinds");
     settle(&mut runner);
@@ -782,9 +810,9 @@ fn ai_counter_removal_candidates_respect_the_up_to_cap() {
     let totals: Vec<u32> = actions
         .iter()
         .filter_map(|action| match action {
-            GameAction::ChooseCountersToRemove { selections } => {
-                Some(selections.iter().map(|s| s.count).sum())
-            }
+            GameAction::ChooseCountersToRemove {
+                response: CounterRemovalResponse::Remove(selections),
+            } => Some(selections.iter().map(|s| s.count).sum()),
             _ => None,
         })
         .collect();

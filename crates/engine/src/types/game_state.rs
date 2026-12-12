@@ -4401,13 +4401,14 @@ pub struct ChoiceResultBinding {
 pub enum InstructionResult {
     ZoneChanges(Vec<ZoneChangeRecord>),
     Choice(ChoiceResultBinding),
+    Amount(i32),
 }
 
 impl InstructionResult {
     pub(crate) fn zone_changes(&self) -> Option<&[ZoneChangeRecord]> {
         match self {
             Self::ZoneChanges(records) => Some(records),
-            Self::Choice(_) => None,
+            Self::Choice(_) | Self::Amount(_) => None,
         }
     }
 }
@@ -9107,15 +9108,31 @@ pub struct CounterCostChoice {
     pub count: u32,
 }
 
-/// CR 107.1c + CR 608.2d: One per-type entry of a resolution-time
-/// "remove any number of counters" selection (Rhys, the Evermore / Tetravus).
-/// Unlike [`CounterCostChoice`], there is no `object_id`: the removal source is
-/// the single object fixed by the effect (the ability's target or `SelfRef`),
-/// so the client only chooses which counter types and how many of each to shed.
+/// CR 122.1: The removable counters on one candidate object.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CounterRemovalBudget {
+    pub object_id: ObjectId,
+    pub counters: Vec<(CounterType, u32)>,
+}
+
+impl CounterRemovalBudget {
+    pub(crate) fn rows(&self) -> impl Iterator<Item = CounterCostChoice> + '_ {
+        self.counters
+            .iter()
+            .map(move |(kind, count)| CounterCostChoice {
+                object_id: self.object_id,
+                counter_type: kind.clone(),
+                count: *count,
+            })
+    }
+}
+
+/// CR 107.1c + CR 118.12: Electing to remove zero counters pays the optional cost.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-pub struct CounterRemoveChoice {
-    pub counter_type: CounterType,
-    pub count: u32,
+#[serde(tag = "type", content = "rows")]
+pub enum CounterRemovalResponse {
+    Decline,
+    Remove(Vec<CounterCostChoice>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -9466,6 +9483,9 @@ pub struct PendingCounterRemovalQueue {
     /// A removal whose replacement pipeline has not settled yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub in_flight: Option<PendingCounterRemovalInFlight>,
+    /// The removal instruction's occurrence and producer, pinned across replacement choices.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result_producer: Option<(ReturnResultOccurrenceId, ReturnResultId)>,
 }
 
 #[derive(Deserialize)]
@@ -9480,6 +9500,8 @@ struct PendingCounterRemovalQueueWire {
     applied_total: u32,
     #[serde(default)]
     in_flight: Option<PendingCounterRemovalInFlight>,
+    #[serde(default)]
+    result_producer: Option<(ReturnResultOccurrenceId, ReturnResultId)>,
 }
 
 #[derive(Deserialize)]
@@ -9519,6 +9541,7 @@ impl<'de> Deserialize<'de> for PendingCounterRemovalQueue {
             total: wire.total,
             applied_total: wire.applied_total,
             in_flight: wire.in_flight,
+            result_producer: wire.result_producer,
         })
     }
 }
@@ -20737,6 +20760,12 @@ pub(crate) fn live_return_result_occurrences(
 ) -> HashSet<ReturnResultOccurrenceId> {
     let mut live = HashSet::new();
     live.extend(state.active_return_result_occurrence);
+    if let WaitingFor::RemoveCountersChoice {
+        result_producer, ..
+    } = &state.waiting_for
+    {
+        live.extend(result_producer.map(|(id, _)| id));
+    }
     for frame in state.resolution_stack.iter() {
         match frame {
             ResolutionFrame::OptionalEffect(optional) => {
@@ -20781,11 +20810,13 @@ pub(crate) fn live_return_result_occurrences(
             ResolutionFrame::PerPlayerZoneChoice(frame) => {
                 live.extend(frame.choice_result.as_ref().map(|result| result.producer.0));
             }
+            ResolutionFrame::CounterRemovals(queue) => {
+                live.extend(queue.result_producer.map(|(id, _)| id));
+            }
             ResolutionFrame::RepeatFor(_)
             | ResolutionFrame::RepeatUntil(_)
             | ResolutionFrame::RepeatedOptionalPayment(_)
             | ResolutionFrame::CounterMoves(_)
-            | ResolutionFrame::CounterRemovals(_)
             | ResolutionFrame::CounterAdditions(_)
             | ResolutionFrame::CopyToken(_)
             | ResolutionFrame::DebugCardEntries(_)
@@ -21772,6 +21803,13 @@ pub(crate) fn validate_return_result_occurrence_coherence(state: &GameState) -> 
             }
             Ok(())
         };
+    if let WaitingFor::RemoveCountersChoice {
+        result_producer: Some(key),
+        ..
+    } = &state.waiting_for
+    {
+        validate_parked_publisher(*key, "counter removal prompt")?;
+    }
     let mut nearest_continuation: Option<&PendingContinuation> = None;
     for frame in state.resolution_stack.iter() {
         match frame {
@@ -21915,11 +21953,15 @@ pub(crate) fn validate_return_result_occurrence_coherence(state: &GameState) -> 
                     _ => return Err("invalid per-player choice-result producer stamp".into()),
                 }
             }
+            ResolutionFrame::CounterRemovals(queue) => {
+                if let Some(key) = queue.result_producer {
+                    validate_parked_publisher(key, "counter removal queue")?;
+                }
+            }
             ResolutionFrame::RepeatFor(_)
             | ResolutionFrame::RepeatUntil(_)
             | ResolutionFrame::RepeatedOptionalPayment(_)
             | ResolutionFrame::CounterMoves(_)
-            | ResolutionFrame::CounterRemovals(_)
             | ResolutionFrame::CounterAdditions(_)
             | ResolutionFrame::CopyToken(_)
             | ResolutionFrame::DebugCardEntries(_)
@@ -29166,26 +29208,16 @@ pub enum WaitingFor {
         destinations: Vec<ObjectId>,
         pending_effect: Box<ResolvedAbility>,
     },
-    /// CR 107.1c + CR 608.2d: "Remove any number of counters from [source]"
-    /// chooses which counter types and how many of each to remove as the ability
-    /// resolves (Rhys, the Evermore; Tetravus). CR 107.1c: the empty selection
-    /// (remove zero) is always legal. `available` exposes only the public per-type
-    /// counter counts on `source_id` (CR 122.1 — counters are public markers), so
-    /// no multiplayer redaction is needed. Sibling of `MoveCountersDistribution`
-    /// with no destination axis (counters are shed, not relocated).
+    /// CR 107.1c + CR 608.2d: A resolution-time distribution across public counter budgets.
     RemoveCountersChoice {
         player: PlayerId,
-        source_id: ObjectId,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        counter_type: Option<CounterType>,
-        available: Vec<(CounterType, u32)>,
-        /// CR 608.2d: the most counters, in total across every kind, the
-        /// controller may remove — "remove up to N counters" (Hex Parasite's
-        /// announced X, Glissa Sunslayer's three), already bounded by the
-        /// counters `available`. `None` is the uncapped "any number" choice
-        /// (CR 107.1c). Engine-computed so no client derives the limit.
+        available: Vec<CounterRemovalBudget>,
+        /// Total cap across all objects and types, or no cap for "any number".
         #[serde(default, skip_serializing_if = "Option::is_none")]
         max_total: Option<u32>,
+        /// Publication key captured before the choice suspends the occurrence.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        result_producer: Option<(ReturnResultOccurrenceId, ReturnResultId)>,
         pending_effect: Box<ResolvedAbility>,
     },
     /// CR 107.1c + CR 107.14: "Pay any amount of {E}" — mid-resolution prompt.
@@ -50101,6 +50133,7 @@ impl GameState {
             for result in frame.values_mut() {
                 let records = match result {
                     InstructionResult::ZoneChanges(records) => records,
+                    InstructionResult::Amount(_) => continue,
                     InstructionResult::Choice(binding) => {
                         for reference in binding.chosen.iter().chain(&binding.unchosen) {
                             present
@@ -50465,6 +50498,7 @@ impl GameState {
             for result in frame.values_mut() {
                 let records = match result {
                     InstructionResult::ZoneChanges(records) => records,
+                    InstructionResult::Amount(_) => continue,
                     InstructionResult::Choice(binding) => {
                         for reference in binding.chosen.iter_mut().chain(&mut binding.unchosen) {
                             reference.incarnation =
@@ -57203,6 +57237,7 @@ mod tests {
             total: 2,
             applied_total: 0,
             in_flight: None,
+            result_producer: None,
         })
         .expect("current counter-removal queue serializes");
         legacy_wire["source_id"] = serde_json::to_value(source_id).expect("source ID serializes");
@@ -68906,7 +68941,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
             for records in state.return_result_frames.values_mut() {
                 for record in records.values_mut().flat_map(|result| match result {
                     InstructionResult::ZoneChanges(records) => records.as_mut_slice(),
-                    InstructionResult::Choice(_) => &mut [],
+                    InstructionResult::Choice(_) | InstructionResult::Amount(_) => &mut [],
                 }) {
                     record.trigger_definitions = vec![TriggerEntry::new(
                         TriggerDefinitionOccurrenceRef::Printed {
@@ -68924,7 +68959,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
         for records in empty.return_result_frames.values_mut() {
             for record in records.values_mut().flat_map(|result| match result {
                 InstructionResult::ZoneChanges(records) => records.as_mut_slice(),
-                InstructionResult::Choice(_) => &mut [],
+                InstructionResult::Choice(_) | InstructionResult::Amount(_) => &mut [],
             }) {
                 record.trigger_definitions.clear();
             }

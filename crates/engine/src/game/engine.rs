@@ -20133,22 +20133,22 @@ fn apply_non_priority_pass_action(
         (
             WaitingFor::RemoveCountersChoice {
                 player,
-                source_id,
                 available,
                 max_total,
                 pending_effect,
+                result_producer,
                 ..
             },
-            GameAction::ChooseCountersToRemove { selections },
+            GameAction::ChooseCountersToRemove { response },
         ) => {
             let p = *player;
             effects::counters::validate_and_queue_counter_removal(
                 state,
-                &selections,
-                *source_id,
+                &response,
                 available,
                 *max_total,
                 pending_effect,
+                *result_producer,
             )
             .map_err(|err| EngineError::InvalidAction(err.to_string()))?;
             state.waiting_for = WaitingFor::Priority { player: p };
@@ -31216,6 +31216,7 @@ mod cost_move_drain_priority_boundary_tests {
             total: 1,
             applied_total: 0,
             in_flight: None,
+            result_producer: None,
         });
 
         for boundary in [
