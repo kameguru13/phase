@@ -14251,14 +14251,14 @@ mod counter_removal_projection_tests {
         let filtered = crate::game::visibility::filter_state_for_viewer(&state, viewer);
         let view = derive_viewer_interaction(&state, &filtered, viewer);
         let [opportunity] = view.opportunities.as_slice() else {
-            panic!("expected one counter removal opportunity: {view:?}");
+            panic!("expected one counter removal opportunity");
         };
         let InteractionOpportunityResponse::Schema {
             spec: InteractionResponseSpec::AssignAmounts { .. },
             candidates: choices,
         } = &opportunity.response
         else {
-            panic!("expected the amount assignment schema: {opportunity:?}");
+            panic!("expected the amount assignment schema");
         };
         assert_eq!(choices.len(), 2);
         assert_ne!(choices[0].id, choices[1].id);
