@@ -4077,7 +4077,8 @@ fn resolve_remove_interactive(
     let max_total = max_total.map(|cap| cap.min(available_total));
     let result_producer = counter_removal_producer(state, ability)?;
 
-    if !removal_owns_optional_choice(ability) && (available.is_empty() || max_total == Some(0)) {
+    let optional = removal_owns_optional_choice(ability);
+    if !optional && (available.is_empty() || max_total == Some(0)) {
         publish_counter_removal_total(state, 0, result_producer);
         events.push(GameEvent::EffectResolved {
             kind: EffectKind::from(&ability.effect),
@@ -4091,6 +4092,11 @@ fn resolve_remove_interactive(
         player: ability.controller,
         available,
         max_total,
+        optionality: if optional {
+            crate::game::play_trace::AnswerOptionality::Optional
+        } else {
+            crate::game::play_trace::AnswerOptionality::Mandatory
+        },
         result_producer,
         pending_effect: Box::new(ability.clone()),
     };
@@ -4371,6 +4377,7 @@ mod tests {
             player: PlayerId(0),
             available: budgets.clone(),
             max_total: Some(3),
+            optionality: Default::default(),
             result_producer: None,
             pending_effect: Box::new(ability),
         };
@@ -7972,6 +7979,7 @@ mod tests {
                 counters: vec![(CounterType::Plus1Plus1, 1), (charge.clone(), 1)],
             }],
             max_total: None,
+            optionality: Default::default(),
             result_producer: None,
             pending_effect: Box::new(make_counter_ability(
                 Effect::RemoveCounter {
@@ -8251,6 +8259,7 @@ mod tests {
                 counters: vec![(CounterType::Plus1Plus1, 1), (charge.clone(), 1)],
             }],
             max_total: None,
+            optionality: Default::default(),
             result_producer: None,
             pending_effect: Box::new(make_counter_ability(
                 Effect::RemoveCounter {
@@ -8361,6 +8370,7 @@ mod tests {
                 counters: vec![(CounterType::Plus1Plus1, 1), (charge.clone(), 1)],
             }],
             max_total: None,
+            optionality: Default::default(),
             result_producer: None,
             pending_effect: Box::new(make_counter_ability(
                 Effect::RemoveCounter {

@@ -1,6 +1,8 @@
 use engine::game::combat::AttackTarget;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
-use engine::types::ability::{EffectKind, ReplacementDefinition, ReplacementMode, TargetRef};
+use engine::types::ability::{
+    EffectKind, QuantityModification, ReplacementDefinition, ReplacementMode, TargetRef,
+};
 use engine::types::actions::GameAction;
 use engine::types::counter::CounterType;
 use engine::types::events::{GameEvent, LossReason};
@@ -117,6 +119,7 @@ fn eventide_run(library: &[&str], thief: bool, pause: bool) -> EventideRun {
             .add_enchantment_from_oracle(P0, "Optional removal replacement", "")
             .with_replacement_definition(
                 ReplacementDefinition::new(ReplacementEvent::RemoveCounter)
+                    .quantity_modification(QuantityModification::Minus { value: 1 })
                     .mode(ReplacementMode::Optional { decline: None }),
             );
     }
@@ -306,9 +309,15 @@ fn eventide_shadow_shared_amount_survives_a_saved_replacement_pause() {
         .act(GameAction::ChooseReplacement { index: 0 })
         .expect("resume removal");
     assert_finished(&runner);
-    assert_eq!(counters(&runner, bearer, CounterType::Plus1Plus1), 0);
-    assert_eq!(runner.state().players[0].hand.len(), 2);
-    assert_eq!(runner.state().players[0].life, 18);
+    assert_eq!(counters(&runner, bearer, CounterType::Plus1Plus1), 1);
+    assert_eq!(
+        (
+            runner.state().players[0].hand.len(),
+            runner.state().players[0].life
+        ),
+        (1, 19),
+        "both conjuncts must read the settled total"
+    );
 }
 
 fn lizrog_run(eligible: bool, bounce: bool) -> (GameRunner, ObjectId, ObjectId, ObjectId) {
@@ -373,6 +382,13 @@ fn galloping_lizrog_distinguishes_decline_elected_zero_and_three() {
     ] {
         let (mut runner, lizrog, bearer, opposing) = lizrog_run(eligible, false);
         let prompt = runner.state().waiting_for.clone();
+        assert!(matches!(
+            prompt,
+            WaitingFor::RemoveCountersChoice {
+                optionality: engine::game::AnswerOptionality::Optional,
+                ..
+            }
+        ));
         assert!(runner
             .act(remove(vec![row(opposing, CounterType::Plus1Plus1, 1)]))
             .is_err());

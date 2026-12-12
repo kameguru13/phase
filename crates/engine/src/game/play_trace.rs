@@ -247,9 +247,10 @@ pub enum PlayLocus {
 }
 
 /// Whether the instruction an answer responds to let its chooser decline or choose none.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum AnswerOptionality {
     Optional,
+    #[default]
     Mandatory,
 }
 
@@ -2544,6 +2545,7 @@ mod tests {
                         counters: vec![(CounterType::Plus1Plus1, 2)],
                     }],
                     max_total: None,
+                    optionality: Mandatory,
                     result_producer: None,
                     pending_effect: effect(source),
                 },

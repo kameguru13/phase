@@ -2133,13 +2133,20 @@ impl ClauseDraft<'_> {
                 .as_deref()
                 .is_some_and(def_has_unbound_instruction_amount)
         {
-            let mut producers = self
-                .builder
-                .clauses
-                .iter()
-                .filter(|clause| matches!(clause.parsed.effect, Effect::RemoveCounter { .. }));
-            if let (Some(producer), None) = (producers.next(), producers.next()) {
-                reads_return_result = Some((producer.id, InstructionResultRead::Amount));
+            let qualifier = crate::parser::oracle_effect::shared_counter_removal_qualifier(
+                &self.source_text.to_ascii_lowercase(),
+            );
+            let mut producers = self.builder.clauses.iter().filter_map(|clause| {
+                let Effect::RemoveCounter { counter_type, .. } = &clause.parsed.effect else {
+                    return None;
+                };
+                Some((clause.id, counter_type))
+            });
+            let first = producers.next().filter(|(_, counter_type)| {
+                qualifier.is_some_and(|kind| kind.is_none() || &kind == *counter_type)
+            });
+            if let (Some((producer, _)), None) = (first, producers.next()) {
+                reads_return_result = Some((producer, InstructionResultRead::Amount));
             } else {
                 self.parsed.effect =
                     Effect::unimplemented("shared_equal_to_quantity_compound", &self.source_text);

@@ -98836,6 +98836,31 @@ fn shared_equal_to_quantity_binds_counter_removal_amount() {
 }
 
 #[test]
+fn shared_equal_to_quantity_checks_the_counter_removal_kind() {
+    let tail =
+        "You draw cards and lose life equal to the number of stun counters removed this way.";
+    for removal in [
+        "Remove any number of counters from among permanents on the battlefield.",
+        "Remove any number of charge counters from among permanents on the battlefield.",
+    ] {
+        let def = parse_effect_chain(&format!("{removal} {tail}"), AbilityKind::Spell);
+        assert!(chain_has_unimplemented(&def), "{def:?}");
+        assert!(!shared_equal_to_chain_effects(&def)
+            .iter()
+            .any(|effect| matches!(effect, Effect::Draw { .. } | Effect::LoseLife { .. })));
+    }
+
+    let def = parse_effect_chain(
+        &format!(
+            "Remove any number of stun counters from among permanents on the battlefield. {tail}"
+        ),
+        AbilityKind::Spell,
+    );
+    assert!(!chain_has_unimplemented(&def), "{def:?}");
+    assert!(def.declares_return_result.is_some(), "{def:?}");
+}
+
+#[test]
 fn shared_equal_to_quantity_declines_missing_or_ambiguous_counter_removal() {
     let tail = "You draw cards and lose life equal to the number of counters removed this way.";
     let removal = "Remove all counters from all permanents.";

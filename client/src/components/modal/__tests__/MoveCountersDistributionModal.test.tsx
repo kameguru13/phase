@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ViewerInteraction } from "../../../adapter/generated/interaction";
+import type { WaitingFor } from "../../../adapter/types.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { useMultiplayerStore } from "../../../stores/multiplayerStore.ts";
 import {
@@ -31,6 +32,7 @@ function renderRemoval(
   maxTotal?: number,
   viewerInteraction: ViewerInteraction | null = null,
   player = 0,
+  optionality?: Extract<WaitingFor, { type: "RemoveCountersChoice" }>["data"]["optionality"],
 ) {
   const first = gameObjectFactory.creature(2, 2).onBattlefield().withId(7).named("Grizzly Bears").build();
   const second = gameObjectFactory.creature(2, 2).onBattlefield().withId(9).named("Runeclaw Bear").build();
@@ -43,6 +45,7 @@ function renderRemoval(
         { object_id: second.id, counters: [["P1P1", 2]] },
       ],
       max_total: maxTotal,
+      optionality,
     })
     .build();
   setGameStoreForTest({ gameMode: "online", gameState, viewerInteraction });
@@ -93,14 +96,14 @@ describe("RemoveCountersModal", () => {
     expect(screen.getByText("Grizzly Bears")).toBeInTheDocument();
     expect(screen.getByText("Runeclaw Bear")).toBeInTheDocument();
     expect(screen.getAllByText("+1/+1")).toHaveLength(2);
-    expect(screen.getByText(/Remaining: 3/)).toBeInTheDocument();
+    expect(screen.queryByText(/Remaining:/)).not.toBeInTheDocument();
     fireEvent.click(plusButtons()[0]);
     expect(plusButtons()[0]).toBeDisabled();
     expect(plusButtons()[1]).toBeEnabled();
     fireEvent.click(plusButtons()[1]);
     fireEvent.click(plusButtons()[1]);
 
-    expect(screen.getByText(/Remaining: 0/)).toBeInTheDocument();
+    expect(plusButtons()[1]).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Remove" }));
     expect(dispatchMock).toHaveBeenCalledWith({
       type: "ChooseCountersToRemove",
@@ -125,6 +128,19 @@ describe("RemoveCountersModal", () => {
       type: "ChooseCountersToRemove",
       data: { response: { type: "Remove", rows: [] } },
     });
+  });
+
+  it("dispatches Decline for an optional raw removal prompt", () => {
+    renderRemoval(undefined, null, 0, "Optional");
+
+    fireEvent.click(plusButtons()[0]);
+    fireEvent.click(screen.getByRole("button", { name: "Decline" }));
+
+    expect(dispatchMock).toHaveBeenCalledExactlyOnceWith({
+      type: "ChooseCountersToRemove",
+      data: { response: { type: "Decline" } },
+    });
+    expect(dispatchInteractionMock).not.toHaveBeenCalled();
   });
 
   it("submits both +1/+1 rows using their distinct interaction choice IDs", () => {

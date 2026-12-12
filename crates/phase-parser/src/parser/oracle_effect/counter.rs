@@ -3476,7 +3476,7 @@ mod tests {
 
     /// CR 608.2d: the capped "up to N ... from among <objects>" is the same
     /// multi-source distribution as "any number ... from among", which the
-    /// single-source removal cannot model; it stays out of this builder. The
+    /// single-source removal cannot model. The
     /// positive control is the single-source sibling of the same clause.
     #[test]
     fn remove_counter_up_to_n_from_among_is_not_a_single_source_removal() {
@@ -3488,13 +3488,19 @@ mod tests {
             .is_some(),
             "reach guard: the single-source clause parses"
         );
-        assert_eq!(
+        assert!(matches!(
             try_parse_remove_counter(
                 "remove up to three stun counters from among all permanents",
                 &mut default_ctx(),
             ),
-            None
-        );
+            Some(Effect::RemoveCounter {
+                counter_type: Some(CounterType::Stun),
+                count,
+                target: TargetFilter::Typed(filter),
+                scope: CounterRemovalScope::Among,
+            }) if count == QuantityExpr::up_to(QuantityExpr::Fixed { value: 3 })
+                && filter == TypedFilter::permanent()
+        ));
     }
 
     /// The full verbatim Hex Parasite line: the removal is capped at X and its

@@ -14214,14 +14214,19 @@ mod counter_removal_projection_tests {
                 name.into(),
                 Zone::Battlefield,
             );
+            state
+                .objects
+                .get_mut(&object_id)
+                .unwrap()
+                .counters
+                .insert(CounterType::Plus1Plus1, 2);
             CounterCostChoice {
                 object_id,
                 counter_type: CounterType::Plus1Plus1,
                 count: 2,
             }
         });
-        let id = InteractionId("t.0.0".into());
-        let prompt = WaitingFor::RemoveCountersChoice {
+        state.waiting_for = WaitingFor::RemoveCountersChoice {
             player: PlayerId(0),
             available: rows
                 .iter()
@@ -14231,6 +14236,7 @@ mod counter_removal_projection_tests {
                 })
                 .collect(),
             max_total: Some(3),
+            optionality: Default::default(),
             result_producer: None,
             pending_effect: Box::new(ResolvedAbility::new(
                 Effect::NoOp,
@@ -14239,8 +14245,22 @@ mod counter_removal_projection_tests {
                 PlayerId(0),
             )),
         };
-        let projection = amount_assignment_projection(&prompt).unwrap().unwrap();
-        let choices = amount_assignment_choices(&id, &projection.candidates, None, &state);
+        let viewer = PlayerId(0);
+        bind_interaction_authority(&mut state, InteractionSessionId("counter-removal".into()))
+            .unwrap();
+        let filtered = crate::game::visibility::filter_state_for_viewer(&state, viewer);
+        let view = derive_viewer_interaction(&state, &filtered, viewer);
+        let [opportunity] = view.opportunities.as_slice() else {
+            panic!("expected one counter removal opportunity: {view:?}");
+        };
+        let InteractionOpportunityResponse::Schema {
+            spec: InteractionResponseSpec::AssignAmounts { .. },
+            candidates: choices,
+        } = &opportunity.response
+        else {
+            panic!("expected the amount assignment schema: {opportunity:?}");
+        };
+        assert_eq!(choices.len(), 2);
         assert_ne!(choices[0].id, choices[1].id);
         for (choice, name) in choices.iter().zip(["First creature", "Second creature"]) {
             assert!(choice.surfaces.iter().any(|surface| matches!(
@@ -14264,15 +14284,34 @@ mod counter_removal_projection_tests {
                 },
             ],
         };
-        let (action, _) =
-            materialize_amount_assignment_response(&id, &projection, &response).unwrap();
+        let applied = submit_interaction(
+            &mut state,
+            viewer,
+            InteractionSubmission {
+                interaction_id: opportunity.interaction_id.clone(),
+                response,
+            },
+        )
+        .unwrap();
         let [mut left, right] = rows;
         left.count = 1;
         assert_eq!(
-            action,
+            applied.action,
             GameAction::ChooseCountersToRemove {
-                response: CounterRemovalResponse::Remove(vec![left, right]),
+                response: CounterRemovalResponse::Remove(vec![left.clone(), right.clone()]),
             }
+        );
+        assert_eq!(
+            state.objects[&left.object_id]
+                .counters
+                .get(&left.counter_type),
+            Some(&1)
+        );
+        assert_eq!(
+            state.objects[&right.object_id]
+                .counters
+                .get(&right.counter_type),
+            None
         );
     }
 }

@@ -6645,11 +6645,25 @@ fn remove_counter_matcher(event: &ProposedEvent, _source: ObjectId, _state: &Gam
 }
 
 fn remove_counter_applier(
-    event: ProposedEvent,
-    _rid: ReplacementId,
-    _state: &mut GameState,
+    mut event: ProposedEvent,
+    rid: ReplacementId,
+    state: &mut GameState,
     _events: &mut Vec<GameEvent>,
 ) -> ApplyResult {
+    let Some(modification) = stored_replacement_definition(state, rid)
+        .and_then(|def| def.quantity_modification.as_ref())
+    else {
+        return ApplyResult::Modified(event);
+    };
+    let ProposedEvent::RemoveCounter { count, .. } = &mut event else {
+        return ApplyResult::Modified(event);
+    };
+    // CR 614.6: Only the replacement-adjusted removal happens.
+    *count = match scale_event_quantity(*count, modification) {
+        ScaledQuantity::Scaled(count) => count,
+        ScaledQuantity::Prevented => return ApplyResult::Prevented,
+        ScaledQuantity::Unrepresentable => u32::MAX,
+    };
     ApplyResult::Modified(event)
 }
 

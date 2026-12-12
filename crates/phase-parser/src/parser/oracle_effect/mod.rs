@@ -30166,6 +30166,21 @@ fn text_is_compound_subject_distribution(text: &str) -> bool {
     parse_compound_subject_prefix(&text.to_lowercase()).is_some()
 }
 
+fn parse_shared_counter_removal_amount(lower: &str) -> OracleResult<'_, Option<CounterType>> {
+    all_consuming(terminated(
+        super::oracle_quantity::parse_counters_removed_phrase,
+        (tag(" this way"), opt(tag("."))),
+    ))
+    .parse(lower.trim())
+}
+
+/// Recover the optional counter kind from a shared removal amount at binding time.
+pub(crate) fn shared_counter_removal_qualifier(lower: &str) -> Option<Option<CounterType>> {
+    nom_primitives::scan_at_word_boundaries(lower, |input| {
+        preceded(tag("equal to "), parse_shared_counter_removal_amount).parse(input)
+    })
+}
+
 /// CR 608.2c: "[you ]<verb> <resource> and <verb> <resource> [and …] equal to
 /// <quantity>" — coordinated amount-elided verbs sharing ONE trailing
 /// "equal to" postmodifier (Lifeblood Hydra: "you gain life and draw cards
@@ -30203,16 +30218,11 @@ fn try_parse_shared_equal_to_quantity_compound(
     // `Unimplemented` for the whole clause, never `None`.
     // CR 608.2h: both conjuncts read the same settled removal result.
     // The chain builder binds this provisional reference to its producer.
-    let removed_count = all_consuming((
-        super::oracle_quantity::parse_counters_removed_phrase,
-        tag(" this way"),
-        opt(tag(".")),
-    ))
-    .parse(rest_lower.trim())
-    .is_ok()
-    .then_some(QuantityExpr::Ref {
-        qty: QuantityRef::InstructionResultAmount { producer: None },
-    });
+    let removed_count = parse_shared_counter_removal_amount(rest_lower)
+        .is_ok()
+        .then_some(QuantityExpr::Ref {
+            qty: QuantityRef::InstructionResultAmount { producer: None },
+        });
     let Some(qty) = removed_count
         .or_else(|| parse_equal_to_count(rest_lower, ctx))
         .filter(|qty| {

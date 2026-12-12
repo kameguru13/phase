@@ -81,7 +81,13 @@ export function RemoveCountersModal({ data }: { data: RemovalData }) {
   return (
     <RemovalStepper
       rows={budgets}
-      maxTotal={data.max_total ?? budgets.reduce((total, { max }) => total + max, 0)}
+      maxTotal={data.max_total ?? undefined}
+      onDecline={data.optionality === "Optional"
+        ? () => dispatch({
+            type: "ChooseCountersToRemove",
+            data: { response: { type: "Decline" } },
+          })
+        : undefined}
       onRemove={(amounts) => {
         const rows: CounterCostChoice[] = budgets.flatMap(({ key, objectId, counterType }) => {
           const count = amounts[key] ?? 0;
@@ -103,22 +109,26 @@ function RemovalStepper({
   onDecline,
 }: {
   rows: RemovalRow[];
-  maxTotal: number;
+  maxTotal?: number;
   onRemove: (amounts: Record<string, number>) => Promise<unknown>;
   onDecline?: () => Promise<unknown>;
 }) {
   const { t } = useTranslation("game");
   const hoverProps = useInspectHoverProps();
   const [amounts, setAmounts] = useState<Record<string, number>>({});
-  const total = rows.reduce((sum, { key }) => sum + (amounts[key] ?? 0), 0);
-  const remaining = maxTotal - total;
-  const exceedsBounds = remaining < 0 || rows.some(({ key, max }) => (amounts[key] ?? 0) > max);
+  const remaining = maxTotal === undefined
+    ? undefined
+    : maxTotal - rows.reduce((sum, { key }) => sum + (amounts[key] ?? 0), 0);
+  const exceedsBounds = (remaining !== undefined && remaining < 0) || rows.some(({ key, max }) => (amounts[key] ?? 0) > max);
 
   function changeAmount(row: RemovalRow, delta: number) {
     setAmounts((current) => {
       const amount = current[row.key] ?? 0;
-      const selectedTotal = rows.reduce((sum, { key }) => sum + (current[key] ?? 0), 0);
-      const maximum = Math.min(row.max, maxTotal - selectedTotal + amount);
+      let maximum = row.max;
+      if (maxTotal !== undefined) {
+        const selectedTotal = rows.reduce((sum, { key }) => sum + (current[key] ?? 0), 0);
+        maximum = Math.min(maximum, maxTotal - selectedTotal + amount);
+      }
       const next = Math.max(0, Math.min(amount + delta, maximum));
       return { ...current, [row.key]: next };
     });
@@ -127,7 +137,7 @@ function RemovalStepper({
   return (
     <ChoiceOverlay
       title={t("counterRemoval.title")}
-      subtitle={t("counterRemoval.remaining", { remaining })}
+      subtitle={remaining === undefined ? undefined : t("counterRemoval.remaining", { remaining })}
       footer={
         <div className={onDecline ? "mx-auto grid w-full max-w-lg grid-cols-2 gap-2" : undefined}>
           {onDecline && (
@@ -161,7 +171,7 @@ function RemovalStepper({
               onDecrement={() => changeAmount(row, -1)}
               onIncrement={() => changeAmount(row, 1)}
               decrementDisabled={amount === 0}
-              incrementDisabled={amount >= row.max || remaining <= 0}
+              incrementDisabled={amount >= row.max || (remaining !== undefined && remaining <= 0)}
             >
               <span className="text-sm font-medium text-gray-200">{row.name}</span>
               <span className="text-xs text-gray-400">{formatCounterType(row.counterType)}</span>

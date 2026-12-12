@@ -1583,25 +1583,25 @@ fn parse_dealt_damage_phrase(input: &str) -> nom::IResult<&str, (), OracleError<
 /// open `Generic` arm would otherwise accept "five" as a counter type.
 pub(super) fn parse_counters_removed_phrase(
     input: &str,
-) -> nom::IResult<&str, (), OracleError<'_>> {
+) -> nom::IResult<&str, Option<CounterType>, OracleError<'_>> {
     fn counter_noun(input: &str) -> nom::IResult<&str, &str, OracleError<'_>> {
         alt((tag("counters"), tag("counter"))).parse(input)
     }
-    value(
-        (),
+    preceded(
         (
             opt(alt((tag("the number of "), tag("number of ")))),
             not(nom_quantity::parse_for_each_group_size),
+        ),
+        terminated(
             alt((
-                value(
-                    (),
-                    (
+                map(
+                    terminated(
                         nom_primitives::parse_counter_type_typed,
-                        tag(" "),
-                        counter_noun,
+                        (tag(" "), counter_noun),
                     ),
+                    Some,
                 ),
-                value((), counter_noun),
+                value(None, counter_noun),
             )),
             tag(" removed"),
         ),

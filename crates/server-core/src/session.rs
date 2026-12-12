@@ -8219,6 +8219,7 @@ mod tests {
                 counters: vec![(CounterType::Plus1Plus1, 3)],
             }],
             max_total: None,
+            optionality: Default::default(),
             result_producer: None,
             pending_effect: Box::new(pending),
         };

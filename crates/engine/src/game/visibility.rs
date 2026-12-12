@@ -9201,6 +9201,7 @@ mod tests {
                     player: owner,
                     available: Vec::new(),
                     max_total: None,
+                    optionality: Default::default(),
                     result_producer: None,
                     pending_effect: effect(),
                 }),
