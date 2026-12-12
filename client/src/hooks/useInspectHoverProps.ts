@@ -35,26 +35,26 @@ import type { ObjectId } from "../adapter/types.ts";
  */
 export function useInspectHoverProps() {
   const inspectObject = useUiStore((s) => s.inspectObject);
-  const setPreviewSticky = useUiStore((s) => s.setPreviewSticky);
 
   // Which card most recently began a press — lets the single shared long-press
   // timer resolve the correct target on fire (one active pointer at a time).
   const pressedTargetRef = useRef<ObjectId | string | null>(null);
   const pressedPlacementRef = useRef<PreviewPlacement>("cursor");
   const { handlers: longPressHandlers, firedRef } = useLongPress(
-    useCallback(() => {
+    useCallback((pointerType: string) => {
       if (pressedTargetRef.current != null) {
         // Long-press is explicit intent (a hold past the timer), so bypass hover
         // latency and show the sticky preview immediately, mirroring useCardHover.
         inspectObject(
           pressedTargetRef.current,
           undefined,
-          "immediate",
+          "sticky",
           pressedPlacementRef.current,
+          undefined,
+          pointerType,
         );
-        setPreviewSticky(true);
       }
-    }, [inspectObject, setPreviewSticky]),
+    }, [inspectObject]),
   );
 
   // `useLongPress` returns a fresh object literal every render, so capture the

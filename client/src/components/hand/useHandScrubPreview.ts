@@ -57,7 +57,6 @@ export function useHandScrubPreview(
 ) {
   const { isPlayable, canReleaseToCast, onReleaseToCast } = options;
   const inspectObject = useUiStore((s) => s.inspectObject);
-  const setPreviewSticky = useUiStore((s) => s.setPreviewSticky);
   const dismissPreview = useUiStore((s) => s.dismissPreview);
   const setMobileHandGesture = useUiStore((s) => s.setMobileHandGesture);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -104,7 +103,7 @@ export function useHandScrubPreview(
   }, []);
 
   const inspectAtPoint = useCallback(
-    (x: number, y: number) => {
+    (x: number, y: number, pointerType: string) => {
       const container = containerRef.current;
       if (!container) return null;
       const card = cardAtPoint(container, x, y);
@@ -131,11 +130,10 @@ export function useHandScrubPreview(
         width: card.offsetWidth || rect.width,
       };
       cardGrabOffsetXRef.current = x - centerX;
-      inspectObject(objectId, undefined, "immediate", "cursor", "playerHand");
-      setPreviewSticky(true);
+      inspectObject(objectId, undefined, "sticky", "cursor", "playerHand", pointerType);
       return objectId;
     },
-    [clearActiveCard, containerRef, inspectObject, setPreviewSticky],
+    [clearActiveCard, containerRef, inspectObject],
   );
 
   const updateGesture = useCallback(
@@ -245,9 +243,10 @@ export function useHandScrubPreview(
       }
 
       const { x, y } = startRef.current;
+      const { pointerType } = event;
       timerRef.current = setTimeout(() => {
         timerRef.current = null;
-        const objectId = inspectAtPoint(x, y);
+        const objectId = inspectAtPoint(x, y, pointerType);
         scrubbingRef.current = objectId != null;
         if (objectId != null) updateGesture(objectId, x, y, "preview");
       }, HOLD_DELAY_MS);
@@ -280,7 +279,7 @@ export function useHandScrubPreview(
       if (offsetY <= -HELD_CARD_DRAG_START_PX) draggingCardRef.current = true;
       const objectId = draggingCardRef.current
         ? activeObjectIdRef.current
-        : inspectAtPoint(event.clientX, event.clientY);
+        : inspectAtPoint(event.clientX, event.clientY, event.pointerType);
       if (objectId != null) {
         updateGesture(
           objectId,

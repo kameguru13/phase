@@ -1044,10 +1044,8 @@ const HandCard = memo(function HandCard({
   const backFace = useBackFaceSpellCost(objectId, backFaceManaCost);
   const playedRef = useRef(false);
 
-  const setPreviewSticky = useUiStore((s) => s.setPreviewSticky);
-  const { handlers: longPressHandlers, firedRef: longPressFired } = useLongPress(() => {
-    inspectObject(objectId, undefined, "hover", "cursor", "playerHand");
-    setPreviewSticky(true);
+  const { handlers: longPressHandlers, firedRef: longPressFired } = useLongPress((pointerType) => {
+    inspectObject(objectId, undefined, "sticky", "cursor", "playerHand", pointerType);
   });
 
   // The open chooser's ring replaces the playable glow and selection ring: all
@@ -1312,10 +1310,8 @@ const ZoneFanCard = memo(function ZoneFanCard({
 }: ZoneFanCardProps) {
   const inspectObject = useUiStore((s) => s.inspectObject);
   const setDragging = useUiStore((s) => s.setDragging);
-  const setPreviewSticky = useUiStore((s) => s.setPreviewSticky);
-  const { handlers: longPressHandlers, firedRef: longPressFired } = useLongPress(() => {
-    inspectObject(objectId, undefined, "hover", "cursor", "playerHand");
-    setPreviewSticky(true);
+  const { handlers: longPressHandlers, firedRef: longPressFired } = useLongPress((pointerType) => {
+    inspectObject(objectId, undefined, "sticky", "cursor", "playerHand", pointerType);
   });
   const flightHidden = useFlightVeil(objectId);
   const choosing = useAbilityChoiceRing(objectId);

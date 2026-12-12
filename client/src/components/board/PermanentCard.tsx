@@ -568,12 +568,10 @@ export const PermanentCard = memo(function PermanentCard({
 
   const isUndoableTap = undoableTapObjectIds.has(objectId);
 
-  const setPreviewSticky = useUiStore((s) => s.setPreviewSticky);
   const { handlers: longPressHandlers, firedRef: longPressFired } = useLongPress(
-    useCallback(() => {
-      inspectObject(objectId);
-      setPreviewSticky(true);
-    }, [inspectObject, setPreviewSticky, objectId]),
+    useCallback((pointerType: string) => {
+      inspectObject(objectId, undefined, "sticky", "cursor", undefined, pointerType);
+    }, [inspectObject, objectId]),
   );
 
   // Gate on the event's own `pointerType`, not on a `(any-hover: hover)` media
@@ -1232,8 +1230,8 @@ export const PermanentCard = memo(function PermanentCard({
       selectObject(objectId);
       showAttachmentFan();
     } else if (isMobile) {
-      inspectObject(objectId);
-      setPreviewSticky(true);
+      const pointerType = e.nativeEvent instanceof PointerEvent ? e.nativeEvent.pointerType : undefined;
+      inspectObject(objectId, undefined, "sticky", "cursor", undefined, pointerType);
     } else {
       selectObject(isSelected ? null : objectId);
     }

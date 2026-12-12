@@ -129,8 +129,8 @@ interface CardPreviewProps {
    *  takeover requiring a separate dismiss tap is too heavy. "hover" is a
    *  pointer-transparent peek for a mouse at a narrow viewport. */
   mobileLayout?: "modal" | "compact" | "hover";
-  /** Explicitly opened inspection, such as a long press, at any viewport width. */
-  stickyInspection?: boolean;
+  /** Inspection opened by a touch gesture, at any viewport width. */
+  touchInspection?: boolean;
   /** Object id of the originating player-hand card. When its DOM marker is
    *  present, desktop follow-mode previews grow out of that card and stay
    *  bottom-anchored like Arena instead of following the pointer. */
@@ -183,7 +183,7 @@ export function CardPreview({
   dockPosition,
   onDismiss,
   mobileLayout = "modal",
-  stickyInspection,
+  touchInspection,
   handSourceObjectId,
 }: CardPreviewProps) {
   const mobileHandGesture = useUiStore((s) => s.mobileHandGesture);
@@ -326,7 +326,7 @@ export function CardPreview({
           dockPosition={dockPosition}
           onDismiss={onDismiss}
           mobileLayout={mobileLayout}
-          stickyInspection={stickyInspection}
+          touchInspection={touchInspection}
           handOrigin={handOrigin}
           mobileHandGesture={mobileHandGesture}
         />
@@ -388,7 +388,7 @@ function CardPreviewInner({
   dockPosition,
   onDismiss,
   mobileLayout,
-  stickyInspection,
+  touchInspection,
   handOrigin,
   mobileHandGesture,
 }: {
@@ -405,7 +405,7 @@ function CardPreviewInner({
   dockPosition?: CardPreviewDockPosition;
   onDismiss?: () => void;
   mobileLayout?: "modal" | "compact" | "hover";
-  stickyInspection?: boolean;
+  touchInspection?: boolean;
   handOrigin: HandPreviewOrigin | null;
   mobileHandGesture: MobileHandGesture | null;
 }) {
@@ -524,8 +524,8 @@ function CardPreviewInner({
   const isMobile = useIsMobile();
   const [mobileOtherFace, setMobileOtherFace] = useState(false);
   const canSwitchFaces = !suppressArtLookup && backFaceName != null && !primaryImage.isFlip;
-  const usesOverlay = isMobile || (stickyInspection && canSwitchFaces && mobileLayout === "modal");
-  const canTapToSwitchFaces = canSwitchFaces && usesOverlay && mobileLayout === "modal";
+  const canTapToSwitchFaces = canSwitchFaces && (touchInspection || (isMobile && mobileLayout === "modal"));
+  const usesOverlay = isMobile || canTapToSwitchFaces;
   const [viewport, setViewport] = useState(() => ({
     width: typeof window === "undefined" ? 1440 : window.innerWidth,
     height: typeof window === "undefined" ? 900 : window.innerHeight,

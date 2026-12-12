@@ -16,19 +16,16 @@ import { useUiStore, type PreviewSource } from "../stores/uiStore.ts";
  */
 export function useCardHover(objectId: number | null, previewSource?: PreviewSource) {
   const inspectObject = useUiStore((s) => s.inspectObject);
-  const setPreviewSticky = useUiStore((s) => s.setPreviewSticky);
   const isMobile = useIsMobile();
 
   const { handlers: longPressHandlers, firedRef } = useLongPress(
-    useCallback(() => {
+    useCallback((pointerType: string) => {
       if (objectId != null) {
         // Long-press is an explicit-intent gesture (already a 400ms hold), so it
-        // bypasses the configurable hover latency and shows the sticky preview now
-        // — and setting it synchronously avoids orphaning previewSticky.
-        inspectObject(objectId, undefined, "immediate", "cursor", previewSource);
-        setPreviewSticky(true);
+        // bypasses the configurable hover latency and shows the sticky preview now.
+        inspectObject(objectId, undefined, "sticky", "cursor", previewSource, pointerType);
       }
-    }, [inspectObject, setPreviewSticky, objectId, previewSource]),
+    }, [inspectObject, objectId, previewSource]),
   );
 
   // Gate on the event's own `pointerType`, not on a `(any-hover: hover)` media

@@ -54,7 +54,7 @@ describe("useCardHover", () => {
     expect(useUiStore.getState().inspectedObjectId).toBeNull();
   });
 
-  it("ignores a touch-synthesized enter but still previews on long press", () => {
+  it.each(["touch", "mouse"])("records the %s input of a sticky long press", (pointerType) => {
     render(<CardHoverHarness />);
     const card = screen.getByTestId("card");
 
@@ -67,12 +67,13 @@ describe("useCardHover", () => {
       clientY: 10,
       isPrimary: true,
       pointerId: 1,
-      pointerType: "touch",
+      pointerType,
     });
     act(() => vi.advanceTimersByTime(500));
 
     expect(useUiStore.getState().inspectedObjectId).toBe(OBJECT_ID);
     expect(useUiStore.getState().previewSticky).toBe(true);
+    expect(useUiStore.getState().previewInput).toBe(pointerType === "touch" ? "touch" : "other");
   });
 
   it("still cancels the long-press timer through the merged pointer-leave handler", () => {

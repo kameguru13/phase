@@ -38,6 +38,7 @@ export function GameCardPreview() {
   const isDragging = useUiStore((s) => s.isDragging);
   const shiftHeld = useUiStore((s) => s.shiftHeld);
   const previewSticky = useUiStore((s) => s.previewSticky);
+  const touchInspection = useUiStore((s) => s.previewInput === "touch");
   const altHeld = useUiStore((s) => s.altHeld);
   // A replaced game reuses object ids, so an open inspection would carry over to
   // whatever now has the id. Close it; looking again is a new inspection. A live
@@ -139,7 +140,7 @@ export function GameCardPreview() {
       backCatalogName={backCatalogName}
       backFaceName={previewSuppressed ? null : inspectedOtherFaceName}
       mobileLayout={previewSticky || altHeld ? "modal" : "hover"}
-      stickyInspection={previewSticky}
+      touchInspection={touchInspection}
       dockSide={cardPreviewMode === "side" || previewPlacement === "side"}
       handSourceObjectId={inspectedObj?.zone === "Hand" && previewSource === "playerHand" ? inspectedObj.id : null}
     />

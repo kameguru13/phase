@@ -21,6 +21,7 @@ import type { FilterKey } from "../components/modal/cardChoice/gridSelection";
  */
 export type BlockerAssignments = Map<ObjectId, Set<ObjectId>>;
 export type PreviewPlacement = "cursor" | "side";
+type PreviewInput = "touch" | "other";
 /** Where a preview was opened, for a surface that must close only its own. */
 export type PreviewSource = "playerHand" | "stack";
 export type DebugContextMenuSurface =
@@ -292,6 +293,7 @@ interface UiStoreState {
   blockerAssignments: BlockerAssignments;
   combatClickHandler: ((id: ObjectId) => void) | null;
   previewSticky: boolean;
+  previewInput: PreviewInput | null;
   /** Object id of the hand card the on-screen hand zoom grew out of, or null.
    *  Published by the preview while it renders; the hand fan reads it to hide
    *  that card's face (its zoom replaces it) while neighbours stay visible.
@@ -413,14 +415,16 @@ interface UiStoreActions {
   selectObject: (id: ObjectId | null) => void;
   hoverObject: (id: ObjectId | null) => void;
   /** `timing` defaults to "hover" (subject to the configurable preview latency);
-   *  "immediate" bypasses the delay for explicit-intent triggers (long-press).
+   *  "immediate" bypasses the hover delay. "sticky" also keeps the preview open
+   *  until dismissed.
    *  A string target is a published card name without a game object. */
   inspectObject: (
     target: ObjectId | string | null,
     faceIndex?: number,
-    timing?: "hover" | "immediate",
+    timing?: "hover" | "immediate" | "sticky",
     placement?: PreviewPlacement,
     source?: PreviewSource,
+    pointerType?: string,
   ) => void;
   /** Whether a card preview is shown, or asked for and waiting out the hover delay. */
   isPreviewShownOrPending: () => boolean;
@@ -551,6 +555,7 @@ export const useUiStore = create<UiStore>()((set, get) => ({
   blockerAssignments: new Map(),
   combatClickHandler: null,
   previewSticky: false,
+  previewInput: null,
   handZoomSourceId: null,
   handZoomOwner: null,
   handZoomGeneration: null,
@@ -598,7 +603,7 @@ export const useUiStore = create<UiStore>()((set, get) => ({
   isPreviewShownOrPending: () =>
     get().inspectedObjectId != null || get().inspectedCardName != null || pendingShow != null,
   previewRequestMark: () => previewRequestCount,
-  inspectObject: (target, faceIndex, timing = "hover", placement = "cursor", source) => {
+  inspectObject: (target, faceIndex, timing = "hover", placement = "cursor", source, pointerType) => {
     if (target != null) {
       const id = typeof target === "number" ? target : null;
       const name = typeof target === "string" ? target : null;
@@ -617,6 +622,8 @@ export const useUiStore = create<UiStore>()((set, get) => ({
           inspectedFaceIndex: faceIndex ?? 0,
           previewPlacement: placement,
           previewSource: source ?? null,
+          previewInput: pointerType === "touch" ? "touch" : "other",
+          previewSticky: timing === "sticky" || s.previewSticky,
           // Inspecting a DIFFERENT object replaces (dismisses) the previous
           // preview, so a pinned Alt state must not leak onto the new card —
           // Alt has to be pressed again to expand it. Re-inspecting the SAME
@@ -638,7 +645,7 @@ export const useUiStore = create<UiStore>()((set, get) => ({
         window.matchMedia("(hover: hover)").matches;
       const delay =
         canHover &&
-        timing !== "immediate" &&
+        timing === "hover" &&
         prefs.cardPreviewMode !== "shift" &&
         !get().isPreviewShownOrPending()
           ? prefs.cardPreviewHoverDelayMs
@@ -704,6 +711,7 @@ export const useUiStore = create<UiStore>()((set, get) => ({
           previewPlacement: "cursor",
           previewSource: null,
           previewSticky: false,
+          previewInput: null,
           altHeld: false,
         });
       }, 50);
@@ -724,6 +732,7 @@ export const useUiStore = create<UiStore>()((set, get) => ({
       previewPlacement: placement,
       previewSource: source ?? null,
       previewSticky: true,
+      previewInput: "other",
       altHeld: false,
     });
   },
@@ -741,6 +750,7 @@ export const useUiStore = create<UiStore>()((set, get) => ({
       previewPlacement: "cursor",
       previewSource: null,
       previewSticky: false,
+      previewInput: null,
       altHeld: false,
       mobileHandGesture: null,
     });

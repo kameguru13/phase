@@ -188,11 +188,18 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
   // (the final entry goes with the panel's exit), and only its own: never another entry's
   // preview, nor one of the same card opened elsewhere (a trigger's source on the battlefield).
   const previewOwner = useRef<object>({});
-  const openPreview = useCallback(() => {
+  const openPreview = useCallback((pointerType?: string) => {
     // Defence behind inertness: a card that is not live opens nothing.
     if (!isLiveRef.current) return;
     claimStackPreview(previewOwner.current);
-    inspectObject(entry.source_id, undefined, undefined, undefined, "stack");
+    inspectObject(
+      entry.source_id,
+      undefined,
+      pointerType === undefined ? "hover" : "sticky",
+      undefined,
+      "stack",
+      pointerType,
+    );
   }, [inspectObject, entry.source_id]);
   // Every other close this entry makes (the pointer leaving its card, focus leaving it, a menu
   // of its bubble opening) closes only a preview it still owns: the stack's latest request,
@@ -315,11 +322,10 @@ export function StackEntry({ entry, choiceObjectId = entry.id, groupedObjectIds,
   const {
     handlers: { onPointerDown: onLongPressPointerDown, ...longPressHandlers },
     firedRef: longPressFired,
-  } = useLongPress(() => {
+  } = useLongPress((pointerType) => {
     // A hold that began before the entry left the stack (or the stack emptied) opens nothing.
     if (!isLiveRef.current) return;
-    openPreview();
-    setPreviewSticky(true);
+    openPreview(pointerType);
     hoverReported.current = true;
     onHoverChange?.(true);
   });
