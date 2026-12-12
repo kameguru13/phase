@@ -6081,18 +6081,8 @@ fn distinct_quality_select_card_candidates(
         SELECTION_CANDIDATE_CAP
     };
     let mut selections = if prioritize_pairs {
-        let singletons = representatives.iter().map(|&card| vec![card]);
-        let pairs = representatives
-            .iter()
-            .enumerate()
-            .flat_map(|(index, &first)| {
-                representatives[index + 1..]
-                    .iter()
-                    .map(move |&second| vec![first, second])
-            });
-        std::iter::once(Vec::new())
-            .chain(singletons)
-            .chain(pairs)
+        (0..=2)
+            .flat_map(|size| LazyCombinations::new(&representatives, size))
             .filter(|combo| legal(combo))
             .take(cap)
             .collect()
@@ -11910,6 +11900,8 @@ mod tests {
         assert_eq!(cards.as_slice(), &[lagac, room]);
         assert_eq!(state.objects[&room].effective_mana_value(), 8);
 
+        #[cfg(feature = "test-support")]
+        let before = crate::game::perf_counters::selection_combination_snapshot();
         let singletons: Vec<_> = candidate_actions_broad(state)
             .into_iter()
             .filter_map(|candidate| match candidate.action {
@@ -11917,6 +11909,13 @@ mod tests {
                 _ => None,
             })
             .collect();
+        #[cfg(feature = "test-support")]
+        assert_eq!(
+            crate::game::perf_counters::selection_combination_snapshot().materialized
+                - before.materialized,
+            4,
+            "the sampler materializes the empty set, two singletons, and one pair"
+        );
         assert_eq!(singletons, [room, lagac]);
     }
 

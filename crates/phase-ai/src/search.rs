@@ -4168,6 +4168,25 @@ fn score_candidates_core_for_root(
         }
     }
 
+    if chooses_battlefield_entries(state) {
+        // Score the issued selections before beam truncation. Tactical priors
+        // cannot see the entry triggers, and the largest set can be a loss.
+        let mut scored = Vec::new();
+        for candidate in gated {
+            if services.deadline.expired() {
+                break;
+            }
+            if let Some(successor) = services.apply_candidate(state, &candidate.candidate) {
+                let score = services.evaluate_state_quiesced(&successor);
+                if services.deadline.expired() {
+                    break;
+                }
+                scored.push((candidate.candidate.action, score));
+            }
+        }
+        return scored;
+    }
+
     // Score actions via search or heuristics
     if config.search.enabled {
         let branching = config.search.max_branching as usize;
@@ -4631,6 +4650,23 @@ fn build_ai_context(state: &GameState, player: PlayerId, config: &AiConfig) -> A
     build_ai_context_with_session(state, player, config, AiSession::arc_from_game(state))
 }
 
+fn chooses_battlefield_entries(state: &GameState) -> bool {
+    let WaitingFor::ChooseFromZoneChoice { source_id, .. } = &state.waiting_for else {
+        return false;
+    };
+    state.active_ability_continuation().is_some_and(|pending| {
+        pending.chain.source_id == *source_id
+            && matches!(
+                pending.chain.effect,
+                engine::types::ability::Effect::ChangeZone {
+                    destination: engine::types::zones::Zone::Battlefield,
+                    target: engine::types::ability::TargetFilter::ParentTarget,
+                    ..
+                }
+            )
+    })
+}
+
 /// Handle deterministic decisions that don't benefit from search or parallelism.
 /// Returns `Some(action)` for special cases, `None` to proceed to scoring.
 ///
@@ -5077,6 +5113,10 @@ pub(crate) fn deterministic_choice(
 
     // CR 608.2d: ChooseFromZoneChoice — select cards from a tracked set.
     if let WaitingFor::ChooseFromZoneChoice { player, .. } = &state.waiting_for {
+        if chooses_battlefield_entries(state) {
+            return None;
+        }
+
         // The search optimizes for `ai_player`, so a choice made by any other
         // player is an opponent's (they pick the highest-value cards for
         // themselves; the AI picks the lowest when choosing for itself).
