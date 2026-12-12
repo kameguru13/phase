@@ -583,7 +583,10 @@ interface MultiplayerDraftActions {
   reset: () => void;
   /** Both: start the match for the current pairing. */
   startMatch: (signal?: AbortSignal) => Promise<string | null>;
-  startMatchAttempt: (signal?: AbortSignal, recoveryOwner?: PersistedDraftGuestSession) => Promise<DraftMatchRecoveryOutcome>;
+  startMatchAttempt: (signal?: AbortSignal, recovery?: {
+    seat: PersistedDraftGuestSession;
+    source: "retainedGuest" | "reconnectAck";
+  }) => Promise<DraftMatchRecoveryOutcome>;
   recoverDraftMatch: (gameId: string, signal: AbortSignal) => Promise<DraftMatchRecoveryOutcome>;
   /**
    * CR 903.13a: host the completed Commander pod's ONE shared N-seat game.
@@ -796,6 +799,7 @@ const draftCloseResponders = new Map<string, {
 const draftMatchDestinations = new WeakMap<AbortSignal, {
   visit: string;
   onHostLeft?: () => void;
+  onGuestReconnected?: (owner: InstalledGuestOwner) => void;
 }>();
 let redirectedHostDeparture: { visit: string; reason: string } | null = null;
 const joinedPodVisits = new WeakMap<AbortSignal, string>();
@@ -1750,7 +1754,8 @@ function leaveWait(
           pendingGuestLeaves.delete(owner);
         }
       }, (error: unknown) => {
-        pendingGuestLeaves.delete(owner);
+        // A failed Leave can be retried even after the active locator changes.
+        pending.wait = undefined;
         throw error;
       });
     }
@@ -4303,10 +4308,32 @@ export const useMultiplayerDraftStore = create<
       rememberLaunch(retained);
       if (retained?.type === "HumanGuest" && !installedDraftOwner) {
         set((state) => ({ ...matchStartState(state, retained), seatIndex: owner.seatIndex }));
-        return get().startMatchAttempt(signal, owner);
+        return get().startMatchAttempt(signal, { seat: owner, source: "retainedGuest" });
       }
       const deadline = AbortSignal.any([signal, AbortSignal.timeout(30_000)]);
+      let acknowledgedMatch: Promise<DraftMatchRecoveryOutcome> | undefined;
+      const destination = draftMatchDestinations.get(signal);
+      if (destination && retained) {
+        destination.onGuestReconnected = (joined) => {
+          const current = inspectActiveDraftGuest();
+          const { seatIndex, matchPairing } = get();
+          const pairing = matchPairing ?? retained;
+          if (deadline.aborted || installedDraftOwner !== joined || current.type !== "present"
+            || !joined.standsOn || !sameActiveDraftGuestCapture(joined.standsOn, current.capture)
+            || current.meta.hostPeerId !== owner.hostPeerId || current.meta.capabilityId !== owner.capabilityId
+            || joined.adapter.draftToken !== owner.draftToken || seatIndex !== owner.seatIndex
+            || !isDraftRoomLaunchForRoute(pairing, gameId, seatIndex)) return;
+          destination.onGuestReconnected = undefined;
+          if (!matchPairing) set((state) => matchStartState(state, pairing, state.phase));
+          rememberLaunch(pairing);
+          // Install the attempt in the ACK's dispatch. A queued departure
+          // can retire the coordinator before resumeDraft settles.
+          acknowledgedMatch = get().startMatchAttempt(signal, { seat: owner, source: "reconnectAck" });
+        };
+      }
       const resumed = await get().resumeDraft({ signal: deadline, ownerSignal: signal });
+      if (destination) destination.onGuestReconnected = undefined;
+      if (acknowledgedMatch) return acknowledgedMatch;
       if (resumed !== "resumed" || installedDraftOwner?.role !== "guest") return { status: "unavailable" };
       captureInstalledOwner();
       const current = inspectActiveDraftGuest();
@@ -4372,7 +4399,7 @@ export const useMultiplayerDraftStore = create<
     return result.status === "started" ? result.gameId : null;
   },
 
-  startMatchAttempt: async (signal, recoveryOwner) => {
+  startMatchAttempt: async (signal, recovery) => {
     const { matchPairing, matchAdapter } = get();
     if (!matchPairing) return { status: "unavailable" };
     const gameId = draftMatchGameId(matchPairing);
@@ -4391,7 +4418,7 @@ export const useMultiplayerDraftStore = create<
         ?? get().view?.min_deck_size,
     );
     // A pod session already detached has no pod left to host or report this match.
-    if (!activeWorkspaceAdapter() && !recoveryOwner) return { status: "unavailable" };
+    if (!activeWorkspaceAdapter() && recovery?.source !== "retainedGuest") return { status: "unavailable" };
     if (matchStartInFlight && sameMatchAttempt(matchStartInFlight.launch, matchPairing)
       && !matchStartInFlight.abort.signal.aborted) return { status: "unavailable" };
 
@@ -4430,21 +4457,27 @@ export const useMultiplayerDraftStore = create<
           || !isDraftRoomLaunchForSeat(matchPairing, get().seatIndex ?? -1)) {
           throw new Error("Draft room does not match the installed seat");
         }
-        if (owner?.role === "guest" || recoveryOwner) {
+        if (recovery?.source === "reconnectAck") {
+          guestOwner = recovery.seat;
+        } else if (owner?.role === "guest" || recovery) {
           const active = inspectActiveDraftGuest();
           if (active.type === "present" && (owner?.role !== "guest"
             || (owner.standsOn && sameActiveDraftGuestCapture(owner.standsOn, active.capture)))) {
             guestOwner = await loadDraftGuestSession(active.meta.hostPeerId, active.meta);
           }
           assertCurrent();
-          if (!guestOwner || (recoveryOwner && (
-            recoveryOwner.capabilityId !== guestOwner.capabilityId || recoveryOwner.draftToken !== guestOwner.draftToken
+          if (!guestOwner || (recovery && (
+            recovery.seat.capabilityId !== guestOwner.capabilityId || recovery.seat.draftToken !== guestOwner.draftToken
           ))) throw new Error("Draft room has no retained owner capability");
+        }
+        if (guestOwner) {
           await saveDraftRoomLaunch(guestOwner, gameId, matchPairing);
           assertCurrent();
         }
       }
-      if (recoveryOwner && (!draftRoom || matchPairing.type !== "HumanGuest")) return { status: "unavailable" };
+      if (recovery?.source === "retainedGuest" && (!draftRoom || matchPairing.type !== "HumanGuest")) {
+        return { status: "unavailable" };
+      }
       // Presentation choices are local. The room roster supplies the accepted copies.
       const artSnapshot = captureSubmissionArtPreferences();
       const { presentation, localSleeve } = captureSeatSleeve();
@@ -5095,6 +5128,7 @@ export const useMultiplayerDraftStore = create<
   },
 
   reset: () => {
+    if (installedDraftOwner?.role === "guest") pendingGuestLeaves.delete(installedDraftOwner);
     draftOwnerGeneration += 1;
     for (const responder of draftCloseResponders.values()) responder.finish();
     redirectedHostDeparture = null;
@@ -5493,6 +5527,9 @@ function handleGuestEvent(event: DraftPodGuestEvent, set: SetFn, owner: Installe
       break;
     case "reconnected":
       set({ seatIndex: event.seatIndex, guestRecoveryFailure: null });
+      if (owner.lifetime.route) {
+        draftMatchDestinations.get(owner.lifetime.route.signal)?.onGuestReconnected?.(owner);
+      }
       break;
     case "viewUpdated":
       if (event.acceptedDeckOwner && event.confirmDeckOwner) {
