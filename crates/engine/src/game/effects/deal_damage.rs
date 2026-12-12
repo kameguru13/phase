@@ -3647,8 +3647,11 @@ fn damage_instruction_schedule(
     ctx: &DamageContext,
 ) -> Option<DamageBatchSchedule> {
     let pause_observers = if !legacy_damage_portion(ability)
-        && replacement::damage_may_have_unpreventable_rider(state, ctx.source_id)
-    {
+        && replacement::damage_may_have_unpreventable_rider(
+            state,
+            ctx.source_id,
+            ctx.source_incarnation,
+        ) {
         DamagePauseObservers::All
     } else {
         DamagePauseObservers::None
@@ -4180,7 +4183,7 @@ pub(crate) fn adopt_legacy_damage_batch(state: &mut GameState) -> Option<DamageD
     });
     let (source, incarnation, owner) = identity?;
     if awaiting_batch(state, source, Some(incarnation), Some(owner)).is_some()
-        || !replacement::damage_may_have_unpreventable_rider(state, source)
+        || !replacement::damage_may_have_unpreventable_rider(state, source, Some(incarnation))
     {
         return None;
     }
@@ -5012,7 +5015,11 @@ pub(super) fn prepare_joined_damage_run(
         return None;
     }
     let source = single_damage_source(state, ability, named_damage_dealer(&ability.effect)?)?;
-    if !replacement::damage_may_have_unpreventable_rider(state, source.source_id) {
+    if !replacement::damage_may_have_unpreventable_rider(
+        state,
+        source.source_id,
+        source.source_incarnation,
+    ) {
         return None;
     }
 

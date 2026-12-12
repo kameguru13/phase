@@ -9110,11 +9110,12 @@ fn scan_resolved_continuous_static(
         _ => Axes::CONSERVATIVE.or(static_mode_axes(static_mode, mode)),
     };
     if let Some(affected) = affected {
-        acc = acc.or(scan_target_filter(
-            affected,
-            particular_object_ctx(affected),
-            mode,
-        ));
+        let context = if matches!(static_mode, StaticMode::DamagePreventionDisabled { .. }) {
+            FilterReadContext::LiveBoardCensus
+        } else {
+            particular_object_ctx(affected)
+        };
+        acc = acc.or(scan_target_filter(affected, context, mode));
     }
     if let Some(condition) = condition {
         acc = acc.or(scan_static_condition(condition, mode));
@@ -9349,6 +9350,7 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
             concession: _,
         } => census_opt(spell_filter, mode).or(census_opt(activation_source_filter, mode)),
         StaticMode::Continuous
+        | StaticMode::DamagePreventionDisabled { combat_scope: _ }
         | StaticMode::DamageNotRemovedDuringCleanup
         | StaticMode::LethalDamageDeterminedByPower
         | StaticMode::CantAttack

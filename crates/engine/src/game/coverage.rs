@@ -6237,7 +6237,19 @@ fn generic_effect_label(statics: &[StaticDefinition]) -> String {
 /// Extract detail pairs from a `StaticDefinition`.
 fn static_details(stat: &StaticDefinition) -> Vec<(String, String)> {
     let mut d = Vec::new();
-    if let Some(affected) = &stat.affected {
+    if let StaticMode::DamagePreventionDisabled { combat_scope } = &stat.mode {
+        use crate::types::ability::CombatDamageScope;
+
+        let scope = match combat_scope {
+            None => "all damage",
+            Some(CombatDamageScope::CombatOnly) => "combat damage",
+            Some(CombatDamageScope::NoncombatOnly) => "noncombat damage",
+        };
+        d.push(("damage scope".into(), scope.into()));
+        if let Some(filter) = &stat.affected {
+            d.push(("damage source".into(), fmt_target(filter)));
+        }
+    } else if let Some(affected) = &stat.affected {
         d.push(("affects".into(), fmt_target(affected)));
     }
     // CR 601.2f: a cost modifier's dynamic multiplier is parse-significant but

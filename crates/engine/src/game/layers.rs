@@ -11790,6 +11790,7 @@ fn static_mode_needs_source_controller_anchor(mode: &crate::types::statics::Stat
         // Exhaustive: each new StaticMode must decide here whether its "you"
         // refers to the installing player (CR 109.5).
         StaticMode::Continuous
+        | StaticMode::DamagePreventionDisabled { combat_scope: _ }
         | StaticMode::DamageNotRemovedDuringCleanup
         | StaticMode::LethalDamageDeterminedByPower
         | StaticMode::CantAttack

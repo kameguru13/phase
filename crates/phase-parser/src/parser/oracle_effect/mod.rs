@@ -7643,12 +7643,13 @@ fn try_parse_grant_next_spell_ability(tp: TextPair) -> Option<ParsedEffectClause
     None
 }
 
-/// CR 614.16: Parse "Damage can't be prevented [this turn]" into Effect::AddRestriction.
+/// CR 615.12: Parse a resolving instruction that disables damage prevention.
 ///
-/// Handles variants:
-///   - "Damage can't be prevented this turn"
-///   - "Combat damage that would be dealt by creatures you control can't be prevented"
-fn try_parse_damage_prevention_disabled(tp: TextPair) -> Option<ParsedEffectClause> {
+/// Ongoing prevention prohibitions on permanents belong to the static dispatcher.
+fn try_parse_damage_prevention_disabled(
+    tp: TextPair,
+    stated_duration: Option<&Duration>,
+) -> Option<ParsedEffectClause> {
     // Guard: must contain both "damage" and a prevention-disabled phrase.
     // Use word-boundary scanning to avoid substring false positives.
     let has_prevention_disabled = scan_contains_phrase(tp.lower, "can't be prevented")
@@ -7660,7 +7661,6 @@ fn try_parse_damage_prevention_disabled(tp: TextPair) -> Option<ParsedEffectClau
         return None;
     }
 
-    // Determine expiry: "this turn" → EndOfTurn, otherwise EndOfTurn as default
     let expiry = crate::types::ability::RestrictionExpiry::EndOfTurn;
 
     // CR 608.2c + CR 615.12: an anaphoric subject ("The damage can't be
@@ -7680,6 +7680,19 @@ fn try_parse_damage_prevention_disabled(tp: TextPair) -> Option<ParsedEffectClau
     )
     .parse(tp.lower)
     .is_ok();
+
+    // A durationless subject reaching this path needs a modeled event-local
+    // anaphor. A floating restriction would lose the printed scope.
+    if !names_preceding_damage
+        && !matches!(
+            stated_duration,
+            Some(Duration::UntilEndOfTurn | Duration::UntilEndOfGrantedTurn { .. })
+        )
+        && !scan_contains_phrase(tp.lower, "this turn")
+        && !scan_contains_phrase(tp.lower, "during that turn")
+    {
+        return None;
+    }
 
     // Determine scope from the subject phrase
     let scope = if names_preceding_damage {
@@ -15075,8 +15088,10 @@ fn parse_effect_clause_inner_with_damage_context(
         return clause;
     }
 
-    // CR 614.16: "Damage can't be prevented [this turn]" → Effect::AddRestriction
-    if let Some(clause) = try_parse_damage_prevention_disabled(tp) {
+    // CR 615.12: A resolving instruction can disable damage prevention.
+    if let Some(clause) =
+        try_parse_damage_prevention_disabled(tp, ctx.stated_clause_duration.as_ref())
+    {
         return clause;
     }
 

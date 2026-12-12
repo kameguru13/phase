@@ -5,14 +5,15 @@ use std::sync::LazyLock;
 
 use crate::game::cost_payability::AbilityCostPayability;
 use crate::game::filter::ReplacementDefinitionFilterExt;
+use crate::game::functioning_abilities::{game_active_statics, static_kind_present};
 use crate::game::game_object::ObjectIncarnationRefExt;
 use crate::types::ability::{
     AbilityCost, AbilityDefinition, CastingPermission, ChoiceType, ChosenAttribute, CoinFlipRun,
-    CombatDamageScope, ContinuousModification, ControllerRef, CopyTargetPurpose,
-    DamageInstructionResult, DamageModification, DamagePortionGate, DamageRedirectTarget,
-    DamageTargetFilter, DamageTargetPlayerScope, DrawReplacementScope, Duration, Effect,
-    EffectScope, EntryAttackDestination, LibraryPosition, ManaSpendPermission, PermissionGrantee,
-    PlayerFilter, PostReplacementContinuation, PreventionAmount, PreventionFormula, QuantityExpr,
+    ContinuousModification, ControllerRef, CopyTargetPurpose, DamageInstructionResult,
+    DamageModification, DamagePortionGate, DamageRedirectTarget, DamageTargetFilter,
+    DamageTargetPlayerScope, DrawReplacementScope, Duration, Effect, EffectScope,
+    EntryAttackDestination, LibraryPosition, ManaSpendPermission, PermissionGrantee, PlayerFilter,
+    PostReplacementContinuation, PreventionAmount, PreventionFormula, QuantityExpr,
     QuantityModification, QuantityRef, RedirectionLifetime, ReplacementChoiceAuthority,
     ReplacementCondition, ReplacementDefinition, ReplacementMode, ResolvedAbility, RoundingMode,
     ShieldKind, SplitDamagePortion, TapStateChange, TargetFilter, TargetRef,
@@ -20,6 +21,7 @@ use crate::types::ability::{
 use crate::types::actions::ReplacementAutoChoice;
 use crate::types::card_type::CoreType;
 use crate::types::counter::CounterType;
+use crate::types::statics::{StaticMode, StaticModeKind};
 
 use super::filter::{
     matches_target_filter, matches_target_filter_on_battlefield_entry,
@@ -8664,12 +8666,15 @@ pub(crate) fn damage_event_chooses_among(
     applicable.len() >= 2 && applicable.iter().any(|rid| shields.contains(rid))
 }
 
-/// CR 615.12: whether a restriction makes this source's damage to this recipient
-/// unpreventable. A target-scoped restriction can only name an object.
-fn has_damage_prevention_restriction(
+/// CR 615.12: whether a floating restriction or functioning static makes this
+/// source's damage to this recipient unpreventable. CR 109.5 binds a printed
+/// source filter's “you” to the static carrier's current controller.
+fn damage_prevention_disabled(
     state: &GameState,
     source: ObjectId,
-    recipient: Option<ObjectId>,
+    source_incarnation: Option<u64>,
+    target: &TargetRef,
+    is_combat: bool,
 ) -> bool {
     use crate::types::ability::{GameRestriction, RestrictionScope};
 
@@ -8684,25 +8689,50 @@ fn has_damage_prevention_restriction(
                     .objects
                     .get(&source)
                     .is_some_and(|object| object.controller == *player),
-                Some(RestrictionScope::DamageToTarget(id)) => recipient == Some(*id),
+                Some(RestrictionScope::DamageToTarget(id)) => *target == TargetRef::Object(*id),
             },
             GameRestriction::ProhibitActivity { .. }
             | GameRestriction::CantEnterBattlefieldFrom { .. } => false,
         })
+        || (static_kind_present(state, StaticModeKind::DamagePreventionDisabled)
+            && game_active_statics(state).any(|(host, definition)| {
+                let StaticMode::DamagePreventionDisabled { combat_scope } = &definition.mode else {
+                    return false;
+                };
+                combat_scope
+                    .as_ref()
+                    .is_none_or(|scope| scope.matches(is_combat))
+                    && definition.affected.as_ref().is_none_or(|filter| {
+                        let context = FilterContext::from_source_with_controller(
+                            host.id,
+                            definition.source_controller.unwrap_or(host.controller),
+                        );
+                        match source_incarnation {
+                            Some(incarnation) => super::filter::source_incarnation_matches_filter(
+                                state,
+                                source,
+                                incarnation,
+                                filter,
+                                &context,
+                            ),
+                            None => matches_target_filter(state, source, filter, &context),
+                        }
+                    })
+            }))
 }
 
 fn is_prevention_disabled(state: &GameState, proposed: &ProposedEvent) -> bool {
     let ProposedEvent::Damage {
-        source_id, target, ..
+        source_id,
+        source_incarnation,
+        target,
+        is_combat,
+        ..
     } = proposed
     else {
         return false;
     };
-    let recipient = match target {
-        TargetRef::Object(id) => Some(*id),
-        TargetRef::Player(_) => None,
-    };
-    has_damage_prevention_restriction(state, *source_id, recipient)
+    damage_prevention_disabled(state, *source_id, *source_incarnation, target, *is_combat)
 }
 
 /// CR 615.12: the proportional, mandatory self-removal class reads the damage
@@ -8766,19 +8796,34 @@ fn proportional_counter_removal(def: &ReplacementDefinition) -> Option<&AbilityD
 /// if this source could reach a proportional rider. Consider a matching host
 /// even if it is only reachable by redirection. The actual damage proposal
 /// still consults the live source, recipient and normal replacement guards.
-pub(crate) fn damage_may_have_unpreventable_rider(state: &GameState, source: ObjectId) -> bool {
+pub(crate) fn damage_may_have_unpreventable_rider(
+    state: &GameState,
+    source: ObjectId,
+    source_incarnation: Option<u64>,
+) -> bool {
     use crate::types::ability::GameRestriction;
 
-    state.restrictions.iter().any(|restriction| {
-        matches!(
-            restriction,
-            GameRestriction::DamagePreventionDisabled { .. }
-        )
-    }) && super::functioning_abilities::active_replacements(state).any(|(_, host, definition)| {
+    if !static_kind_present(state, StaticModeKind::DamagePreventionDisabled)
+        && !state.restrictions.iter().any(|restriction| {
+            matches!(
+                restriction,
+                GameRestriction::DamagePreventionDisabled { .. }
+            )
+        })
+    {
+        return false;
+    }
+    super::functioning_abilities::active_replacements(state).any(|(_, host, definition)| {
         host.is_phased_in_permanent()
             && proportional_counter_removal(definition).is_some()
             && super::functioning_abilities::replacement_functions_in_zone(host, definition)
-            && has_damage_prevention_restriction(state, source, Some(host.id))
+            && damage_prevention_disabled(
+                state,
+                source,
+                source_incarnation,
+                &TargetRef::Object(host.id),
+                false,
+            )
     })
 }
 
@@ -10673,10 +10718,8 @@ fn object_replacement_candidate_applies_on_entry_board(
     if let Some(ref scope) = repl_def.combat_scope {
         // CR 614.1a: damage replacements can be restricted to combat or noncombat damage.
         if let ProposedEvent::Damage { is_combat, .. } = event {
-            match scope {
-                CombatDamageScope::CombatOnly if !is_combat => return false,
-                CombatDamageScope::NoncombatOnly if *is_combat => return false,
-                _ => {}
+            if !scope.matches(*is_combat) {
+                return false;
             }
         }
     }
@@ -12384,10 +12427,8 @@ fn find_applicable_replacements_for_batch(
                     }
                     if let Some(ref scope) = repl_def.combat_scope {
                         if let ProposedEvent::Damage { is_combat, .. } = event {
-                            match scope {
-                                CombatDamageScope::CombatOnly if !is_combat => continue,
-                                CombatDamageScope::NoncombatOnly if *is_combat => continue,
-                                _ => {}
+                            if !scope.matches(*is_combat) {
+                                continue;
                             }
                         }
                     }
@@ -21615,6 +21656,8 @@ fn resume_pending_replacement(
 
 #[cfg(test)]
 mod tests {
+    use crate::types::ability::CombatDamageScope;
+
     /// CR 614.12 + CR 712.14a: Radiant Grace // Radiant Restraints. Front
     /// (Enchantment - Aura): "Enchant creature / Enchanted creature gets +1/+0
     /// and has vigilance. / When enchanted creature dies, return this card to

@@ -14374,6 +14374,7 @@ fn static_mode_reads_filter_population(
         StaticMode::MaxUntapPerType { filter, .. } => has_filter(filter),
         // Filter-free: nothing to read.
         StaticMode::Continuous
+        | StaticMode::DamagePreventionDisabled { combat_scope: _ }
         | StaticMode::DamageNotRemovedDuringCleanup
         | StaticMode::LethalDamageDeterminedByPower
         | StaticMode::CantAttack

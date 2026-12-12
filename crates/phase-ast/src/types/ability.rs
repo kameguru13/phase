@@ -5040,7 +5040,7 @@ pub enum ForceBlockAttackerRef {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum GameRestriction {
-    /// CR 614.16: Damage prevention effects are suppressed.
+    /// CR 615.12: Damage can’t be prevented within the restriction’s scope.
     DamagePreventionDisabled {
         source: ObjectId,
         expiry: RestrictionExpiry,
@@ -27526,7 +27526,7 @@ pub enum Effect {
         #[serde(default = "default_target_filter_any")]
         target: TargetFilter,
     },
-    /// CR 614.16: Apply a game-level restriction (e.g., disable damage prevention).
+    /// Apply a game-level restriction (e.g., disable damage prevention per CR 615.12).
     AddRestriction {
         restriction: GameRestriction,
     },
@@ -46917,12 +46917,13 @@ pub struct StaticDefinition {
     /// uses the same axis). `None` means the creature cannot attack at all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attack_defended: Option<crate::types::triggers::AttackTargetFilter>,
-    /// Optional installing-player anchor for the grafted combat modes that
+    /// Optional installing-player anchor for the grafted modes that
     /// explicitly materialize one. `GrantStaticAbility` sets it only for an
     /// unconditional, bare-`SelfRef` `CantAttack` / `CantAttackOrBlock` with an
     /// eligible controller-relative defended scope. `AddStaticMode` separately
     /// sets it for controller-relative `MustBeBlocked*` filters and
-    /// `MustAttackAwayFromSource`. `AddStaticMode` also copies an
+    /// `MustAttackAwayFromSource`, as well as controller-relative damage-source
+    /// filters on prevention prohibitions. `AddStaticMode` also copies an
     /// installer-bound transient's `bound_actor` here, so an actor-scoped
     /// prohibition graft (Call for Aid) carries its exact bound player while
     /// object-wide grafts stay `None`. Other granted statics, including quoted
@@ -47570,11 +47571,20 @@ pub enum DamageTargetFilter {
     },
 }
 
-/// CR 614.1a: Restricts whether a damage replacement applies to combat, noncombat, or all damage.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// CR 614.1a + CR 615.12: Restricts a damage rule to combat or noncombat damage.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CombatDamageScope {
     CombatOnly,
     NoncombatOnly,
+}
+
+impl CombatDamageScope {
+    pub fn matches(&self, is_combat: bool) -> bool {
+        match self {
+            Self::CombatOnly => is_combat,
+            Self::NoncombatOnly => !is_combat,
+        }
+    }
 }
 
 /// CR 121.2 + CR 616.1g: Which stage of a draw a `ReplacementEvent::Draw`

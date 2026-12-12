@@ -3665,7 +3665,7 @@ fn object_growth_backing(
 ///    (CR 101.2 / 602.5 / 601.2a / 702.50b); `source` is the imposing card.
 ///
 /// Deliberately excluded: `GameRestriction::DamagePreventionDisabled` has no
-/// per-player axis (it scopes by source/target, CR 614.16) so it is not a
+/// per-player axis (it scopes by source/target, CR 615.12) so it is not a
 /// player condition; `player_ignores_hexproof` / `player_has_protection_from_everything`
 /// are beneficial capabilities, not afflictions; `player_cant_sacrifice_as_cost`
 /// is an object-parameterized per-payment query, not a player-level status.
@@ -8617,7 +8617,7 @@ mod tests {
         );
     }
 
-    /// CR 101.2 / CR 614.16 / CR 702.50b: stored restrictions and epic locks
+    /// CR 101.2 / CR 615.12 / CR 702.50b: stored restrictions and epic locks
     /// project into per-player status rows; the scope is resolved to concrete
     /// players, kinds map correctly, and `DamagePreventionDisabled` (no
     /// per-player axis) contributes nothing.
@@ -8650,7 +8650,7 @@ mod tests {
                 only_tag: None,
             },
         });
-        // CR 614.16: no per-player axis — must NOT produce a status row.
+        // CR 615.12: no per-player axis — must NOT produce a status row.
         state
             .restrictions
             .push(GameRestriction::DamagePreventionDisabled {
