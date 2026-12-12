@@ -1,8 +1,6 @@
 use engine::game::combat::AttackTarget;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
-use engine::types::ability::{
-    EffectKind, QuantityModification, ReplacementDefinition, ReplacementMode, TargetRef,
-};
+use engine::types::ability::{EffectKind, ReplacementDefinition, ReplacementMode, TargetRef};
 use engine::types::actions::GameAction;
 use engine::types::counter::CounterType;
 use engine::types::events::{GameEvent, LossReason};
@@ -11,6 +9,7 @@ use engine::types::game_state::{
 };
 use engine::types::identifiers::ObjectId;
 use engine::types::phase::Phase;
+use engine::types::proposed_event::ProposedEvent;
 use engine::types::replacements::ReplacementEvent;
 use engine::types::resolution::ResolutionStateWire;
 use engine::types::zones::Zone;
@@ -119,7 +118,6 @@ fn eventide_run(library: &[&str], thief: bool, pause: bool) -> EventideRun {
             .add_enchantment_from_oracle(P0, "Optional removal replacement", "")
             .with_replacement_definition(
                 ReplacementDefinition::new(ReplacementEvent::RemoveCounter)
-                    .quantity_modification(QuantityModification::Minus { value: 1 })
                     .mode(ReplacementMode::Optional { decline: None }),
             );
     }
@@ -293,18 +291,26 @@ fn eventide_shadow_shared_amount_survives_a_saved_replacement_pause() {
         .active_counter_removals()
         .and_then(|queue| queue.result_producer)
         .expect("paused removal retains its occurrence and producer");
-    let saved =
-        serde_json::to_value(ResolutionStateWire::from_game_state(runner.state().clone())).unwrap();
+    let mut paused = runner.state().clone();
+    // Stage a smaller removal event while preserving the original queue request.
+    let pending = paused
+        .pending_replacement
+        .as_mut()
+        .expect("replacement choice retains the proposed event");
+    let ProposedEvent::RemoveCounter { count, .. } = &mut pending.proposed else {
+        panic!("expected a pending counter removal");
+    };
+    assert_eq!(*count, 2);
+    *count = 1;
+    let saved = serde_json::to_value(ResolutionStateWire::from_game_state(paused)).unwrap();
     let wire: ResolutionStateWire = serde_json::from_value(saved).unwrap();
     let mut runner = GameRunner::from_state(wire.into_game_state());
-    assert_eq!(
-        runner
-            .state()
-            .active_counter_removals()
-            .unwrap()
-            .result_producer,
-        Some(producer)
-    );
+    let queue = runner
+        .state()
+        .active_counter_removals()
+        .expect("restored removal retains its queue");
+    assert_eq!(queue.result_producer, Some(producer));
+    assert_eq!(queue.total, 2);
     runner
         .act(GameAction::ChooseReplacement { index: 0 })
         .expect("resume removal");
