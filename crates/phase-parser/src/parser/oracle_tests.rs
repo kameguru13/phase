@@ -27906,8 +27906,8 @@ fn leading_conditional_instead_composes_self_replacement() {
     // CR 614.15: "<ability word> — If <condition>, instead <effect>" — the
     // leading-conditional word order (condition FIRST, then "instead").
     // Arrow Storm: raid-gated self-replacement. The base 4-damage ability
-    // becomes the fallback; the alternative 5-damage chain is gated by a
-    // `ConditionInstead { AttackedThisTurn >= 1 }`.
+    // becomes the fallback. The unsupported compound alternative stays gated
+    // by `ConditionInstead { AttackedThisTurn >= 1 }`.
     let r = parse_oracle_text(
             "Arrow Storm deals 4 damage to any target.\nRaid \u{2014} If you attacked this turn, instead Arrow Storm deals 5 damage to that permanent or player and the damage can't be prevented.",
             "Arrow Storm",
@@ -27915,8 +27915,7 @@ fn leading_conditional_instead_composes_self_replacement() {
             &["Sorcery".to_string()],
             &[],
         );
-    // The leading-conditional "instead" line must NOT leave a swallowed-clause
-    // warning — the condition and the alternative effect are both captured.
+    // The selector still lowers, and the alternative is visible as a gap.
     assert!(
         r.parse_warnings.iter().all(|w| {
             let kind = w.to_string();
@@ -27963,14 +27962,16 @@ fn leading_conditional_instead_composes_self_replacement() {
         "expected AttackedThisTurn >= 1 inside ConditionInstead, got: {inner:?}"
     );
     assert!(
-        !matches!(
+        matches!(
             sub.effect.as_ref(),
-            Effect::DealDamage {
-                target: TargetFilter::EventTarget,
-                ..
-            }
+            Effect::Unimplemented { name, .. } if name == "instead_override"
         ),
-        "self-replacement damage must not bind trigger EventTarget"
+        "compound override should be an explicit gap, got {:?}",
+        sub.effect
+    );
+    assert!(
+        sub.sub_ability.is_none(),
+        "no prevention rider should remain"
     );
 }
 
@@ -27984,7 +27985,7 @@ fn leading_conditional_instead_threshold_graveyard_count() {
             "Lightning Surge deals 4 damage to any target.\nThreshold \u{2014} If there are seven or more cards in your graveyard, instead Lightning Surge deals 6 damage to that permanent or player and the damage can't be prevented.",
             "Lightning Surge",
             &[],
-            &["Instant".to_string()],
+            &["Sorcery".to_string()],
             &[],
         );
     assert!(
@@ -28018,14 +28019,16 @@ fn leading_conditional_instead_threshold_graveyard_count() {
         "expected GraveyardSize >= 7 inside ConditionInstead, got: {inner:?}"
     );
     assert!(
-        !matches!(
+        matches!(
             sub.effect.as_ref(),
-            Effect::DealDamage {
-                target: TargetFilter::EventTarget,
-                ..
-            }
+            Effect::Unimplemented { name, .. } if name == "instead_override"
         ),
-        "self-replacement damage must not bind trigger EventTarget"
+        "compound override should be an explicit gap, got {:?}",
+        sub.effect
+    );
+    assert!(
+        sub.sub_ability.is_none(),
+        "no prevention rider should remain"
     );
 }
 

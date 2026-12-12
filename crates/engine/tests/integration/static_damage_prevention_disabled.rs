@@ -6,7 +6,7 @@ use engine::types::ability::{PreventionAmount, ShieldKind, TargetRef};
 use engine::types::actions::GameAction;
 use engine::types::counter::CounterType;
 use engine::types::events::GameEvent;
-use engine::types::game_state::WaitingFor;
+use engine::types::game_state::{CastPaymentMode, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::ManaCost;
 use engine::types::phase::Phase;
@@ -347,4 +347,61 @@ fn malignus_prevents_damage_prevention_only_for_its_own_incarnation() {
             WaitingFor::Priority { .. }
         ));
     }
+}
+
+fn assert_base_damage_with_one_target(name: &str, oracle: &str) {
+    let mut scenario = scenario();
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, name, false, oracle)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = scenario.build();
+    let life_before = runner.life(P1);
+    let card_id = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("announce spell");
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::TargetSelection { .. }
+    ));
+    runner
+        .act(GameAction::ChooseTarget {
+            target: Some(TargetRef::Player(P1)),
+        })
+        .expect("choose the damage recipient");
+    assert!(
+        matches!(runner.state().waiting_for, WaitingFor::Priority { .. }),
+        "{name} should ask for exactly one target, got {} after choosing it",
+        runner.state().waiting_for.variant_name()
+    );
+    assert_eq!(runner.state().stack.len(), 1);
+    runner.resolve_top();
+    assert!(runner.state().stack.is_empty());
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::Priority { .. }
+    ));
+    assert_eq!(runner.life(P1), life_before - 4);
+}
+
+#[test]
+fn alternate_unpreventable_damage_arrow_storm_without_raid() {
+    assert_base_damage_with_one_target(
+        "Arrow Storm",
+        "Arrow Storm deals 4 damage to any target.\nRaid — If you attacked this turn, instead Arrow Storm deals 5 damage to that permanent or player and the damage can't be prevented.",
+    );
+}
+
+#[test]
+fn alternate_unpreventable_damage_lightning_surge_without_threshold() {
+    assert_base_damage_with_one_target(
+        "Lightning Surge",
+        "Lightning Surge deals 4 damage to any target.\nThreshold — If there are seven or more cards in your graveyard, instead Lightning Surge deals 6 damage to that permanent or player and the damage can't be prevented.\nFlashback {5}{R}{R} (You may cast this card from your graveyard for its flashback cost. Then exile it.)",
+    );
 }
