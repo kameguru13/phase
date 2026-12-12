@@ -720,6 +720,8 @@ thread_local! {
         Cell::new(DeclaredLifeChargeCounters { reads: 0 })
     };
     #[cfg(feature = "test-support")]
+    static ZONE_SELECTION_SIMULATIONS: Cell<u64> = const { Cell::new(0) };
+    #[cfg(feature = "test-support")]
     static SELECTION_COMBINATION_COUNTERS: Cell<SelectionCombinationCounters> = const {
         Cell::new(SelectionCombinationCounters { materialized: 0 })
     };
@@ -948,6 +950,17 @@ pub fn record_declared_life_charge_read() {
         counters.reads += 1;
         cell.set(counters);
     });
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn record_zone_selection_simulation() {
+    ZONE_SELECTION_SIMULATIONS.with(|count| count.set(count.get() + 1));
+}
+
+/// Simulated SelectCards reducer attempts at ChooseFromZoneChoice prompts on this thread.
+#[cfg(feature = "test-support")]
+pub fn zone_selection_simulations() -> u64 {
+    ZONE_SELECTION_SIMULATIONS.with(Cell::get)
 }
 
 /// Recorded with every batch of combinations the AI candidate enumerator builds.

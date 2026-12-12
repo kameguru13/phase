@@ -1,5 +1,6 @@
 use engine::ai_support::AiDecisionContract;
 use engine::database::CardDatabase;
+use engine::game::perf_counters::zone_selection_simulations;
 use engine::game::players::is_alive;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::game::scenario_db::GameScenarioDbExt;
@@ -11,7 +12,7 @@ use engine::types::mana::{ManaType, ManaUnit};
 use engine::types::phase::Phase;
 use engine::types::zones::Zone;
 use phase_ai::config::AiConfig;
-use phase_ai::search::choose_action;
+use phase_ai::search::{choose_action, score_candidates_for_parallel_worker};
 use rand::{rngs::SmallRng, SeedableRng};
 
 fn eerie_board(other_card: &str, valakut: bool) -> (GameRunner, [ObjectId; 12]) {
@@ -162,4 +163,38 @@ fn eerie_ai_choice_on_valakut_board() {
         runner.act(action).unwrap();
     }
     panic!("Valakut continuation did not finish");
+}
+
+#[test]
+fn eerie_scorer_applies_each_issued_selection_once() {
+    let (runner, _) = eerie_board("Phage the Untouchable", false);
+    let state = runner.state();
+    let issued = AiDecisionContract::issue(state, P0).candidates.len();
+    assert!(issued > 1);
+    let mut config = AiConfig::default().into_measurement(42);
+    config.search.determinization_samples = 3;
+
+    let before = zone_selection_simulations();
+    let scored = score_candidates_for_parallel_worker(state, P0, &config, None);
+    assert_eq!(scored.len(), issued);
+    assert_eq!(zone_selection_simulations() - before, issued as u64);
+    assert!(issued <= 128);
+}
+
+#[test]
+fn eerie_scorer_with_expired_deadline_applies_no_selections() {
+    let (mut runner, _) = eerie_board("Phage the Untouchable", false);
+    let mut config = AiConfig::default();
+    config.search.determinization_samples = 3;
+    config.search.time_budget_ms = Some(0);
+
+    let before = zone_selection_simulations();
+    let scores = score_candidates_for_parallel_worker(runner.state(), P0, &config, None);
+    assert_eq!(zone_selection_simulations() - before, 0);
+    assert!(!scores.is_empty());
+    let action = choose_eerie(&runner, &config);
+    assert_eq!(zone_selection_simulations() - before, 0);
+    assert_eq!(action, GameAction::SelectCards { cards: vec![] });
+    runner.act(action).expect("the fallback must be legal");
+    assert!(is_alive(runner.state(), P0));
 }
