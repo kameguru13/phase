@@ -60,6 +60,7 @@ import {
 } from "../combat/DamageAssignmentModal.tsx";
 import { DistributeAmongModal } from "./DistributeAmongModal.tsx";
 import { MoveCountersDistributionModal } from "./MoveCountersDistributionModal.tsx";
+import { RemoveCountersModal } from "./RemoveCountersModal.tsx";
 import { RetargetChoiceModal } from "./RetargetChoiceModal.tsx";
 import { ProliferateModal } from "./ProliferateModal.tsx";
 import { CategoryChoiceModal } from "./CategoryChoiceModal.tsx";
@@ -490,12 +491,10 @@ export function CardChoiceModal() {
       return <DistributeAmongModal data={waitingFor.data} />;
     case "MoveCountersDistribution":
       if (!canActForWaitingState) return null;
-      return <MoveCountersDistributionModal waitingFor={waitingFor} />;
-    // CR 107.1c: "remove any number of counters" (Rhys, Tetravus) reuses the
-    // counter-distribution modal in no-destination removal mode.
+      return <MoveCountersDistributionModal data={waitingFor.data} />;
     case "RemoveCountersChoice":
       if (!canActForWaitingState) return null;
-      return <MoveCountersDistributionModal waitingFor={waitingFor} />;
+      return <RemoveCountersModal key={promptIdentity} data={waitingFor.data} />;
     case "RetargetChoice":
       if (!canActForWaitingState) return null;
       // CR 115.7: Single-target retargets are picked directly on the board via

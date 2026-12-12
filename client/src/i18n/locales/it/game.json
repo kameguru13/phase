@@ -2823,9 +2823,10 @@
     "subtitle": "{{source}} has {{count}} available. Remaining: {{remaining}}"
   },
   "counterRemoval": {
-    "title": "Remove {{counter}} counters",
-    "subtitle": "{{source}} has {{count}} available. Remaining: {{remaining}}",
-    "removeLabel": "Remove"
+    "title": "Rimuovi segnalini",
+    "remaining": "Rimanenti: {{remaining}}",
+    "decline": "Rifiuta",
+    "removeLabel": "Rimuovi"
   },
   "coinFlip": {
     "keep": {

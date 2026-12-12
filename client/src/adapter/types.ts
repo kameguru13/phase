@@ -1667,11 +1667,14 @@ export type CounterCostChoice = {
   count: number;
 };
 
-// CR 107.1c: one per-type entry of a "remove any number of counters" selection.
-export type CounterRemoveChoice = {
-  counter_type: CounterType;
-  count: number;
+export type CounterRemovalBudget = {
+  object_id: ObjectId;
+  counters: [CounterType, number][];
 };
+
+export type CounterRemovalResponse =
+  | { type: "Decline" }
+  | { type: "Remove"; rows: CounterCostChoice[] };
 
 export type PlayerCounterKind =
   | "Poison"
@@ -3426,7 +3429,7 @@ export type WaitingFor =
   | { type: "AssignBlockerDamage"; data: { player: PlayerId; blocker_id: ObjectId; total_damage: number; attackers: ObjectId[] } }
   | { type: "DistributeAmong"; data: { player: PlayerId; total: number; targets: TargetRef[]; unit: DistributionUnit; scope?: DistributionScope } }
   | { type: "MoveCountersDistribution"; data: { player: PlayerId; source_id: ObjectId; counter_type?: CounterType | null; available: [CounterType, number][]; destinations: ObjectId[]; pending_effect: unknown } }
-  | { type: "RemoveCountersChoice"; data: { player: PlayerId; source_id: ObjectId; counter_type?: CounterType | null; available: [CounterType, number][]; max_total?: number | null; pending_effect: unknown } }
+  | { type: "RemoveCountersChoice"; data: { player: PlayerId; available: CounterRemovalBudget[]; max_total?: number | null; result_producer?: [number, number]; pending_effect: unknown } }
   | { type: "ChooseFromZoneChoice"; data: { player: PlayerId; prior_choices?: PublicZoneChoice[]; cards: ObjectId[]; count: number; up_to?: boolean; constraint?: ChooseFromZoneConstraint | null; source_id: ObjectId; reciprocal_role?: "Produce" | "Consume" | null } }
   | { type: "BeholdChoice"; data: { player: PlayerId; choices: ObjectId[] } }
   | { type: "EmpowerJaceChoice"; data: { player: PlayerId; source_id: ObjectId; choices: ObjectId[]; count: number } }
@@ -4033,7 +4036,7 @@ export type GameAction =
   | { type: "DistributeAmong"; data: { distribution: [TargetRef, number][] } }
   | { type: "ChooseRemoveCounterCostDistribution"; data: { distribution: CounterCostChoice[] } }
   | { type: "ChooseCounterMoveDistribution"; data: { selections: CounterMoveChoice[] } }
-  | { type: "ChooseCountersToRemove"; data: { selections: CounterRemoveChoice[] } }
+  | { type: "ChooseCountersToRemove"; data: { response: CounterRemovalResponse } }
   | { type: "RetargetSpell"; data: { new_targets: (TargetRef | null)[] } }
   | { type: "LearnDecision"; data: { choice: LearnOption } }
   | { type: "ChooseDungeon"; data: { dungeon: DungeonId } }
