@@ -8703,8 +8703,11 @@ fn damage_prevention_disabled(
                     .as_ref()
                     .is_none_or(|scope| scope.matches(is_combat))
                     && definition.affected.as_ref().is_none_or(|filter| {
-                        let context = FilterContext::from_source_with_controller(
-                            host.id,
+                        // CR 400.7: The static refers to its current carrier's incarnation.
+                        let carrier =
+                            super::triggers::trigger_source_context_for_latch(state, host);
+                        let context = FilterContext::from_trigger_source_with_controller(
+                            &carrier,
                             definition.source_controller.unwrap_or(host.controller),
                         );
                         match source_incarnation {

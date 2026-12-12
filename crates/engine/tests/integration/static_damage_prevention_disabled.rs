@@ -264,3 +264,87 @@ fn questing_beast_bypasses_holy_day_only_for_its_controllers_creatures() {
         "Holy Day prevented the opposing creature's damage"
     );
 }
+
+#[test]
+fn malignus_prevents_damage_prevention_only_for_its_own_incarnation() {
+    const MALIGNUS: &str = "Malignus's power and toughness are each equal to half the highest life total among your opponents, rounded up.\nDamage that would be dealt by this creature can't be prevented.";
+    const ARCBOND: &str = "Choose target creature. Whenever that creature is dealt damage this turn, it deals that much damage to each other creature and each player.";
+    const CLOUDSHIFT: &str =
+        "Exile target creature you control, then return that card to the battlefield under your control.";
+
+    for blink in [false, true] {
+        let mut scenario = scenario();
+        let malignus = scenario
+            .add_creature_from_oracle(P0, "Malignus", 0, 0, MALIGNUS)
+            .id();
+        let arcbond = instant(&mut scenario, P0, "Arcbond", ARCBOND);
+        let shock = instant(&mut scenario, P0, "Shock", SHOCK);
+        let cloudshift = instant(&mut scenario, P0, "Cloudshift", CLOUDSHIFT);
+        let hands = instant(&mut scenario, P0, "Mending Hands", MENDING_HANDS);
+        let mut runner = scenario.build();
+        let original_incarnation = runner.state().objects[&malignus].incarnation;
+
+        shield_player(&mut runner, hands);
+        settled(&runner.cast(arcbond).target_object(malignus).resolve());
+        runner.cast(shock).target_object(malignus).commit();
+        runner
+            .act(GameAction::PassPriority)
+            .expect("pass over Shock");
+        runner.act(GameAction::PassPriority).expect("resolve Shock");
+        assert_eq!(runner.state().objects[&malignus].damage_marked, 2);
+        assert_eq!(
+            runner.state().stack.len(),
+            1,
+            "Arcbond's delayed trigger is pending"
+        );
+
+        if blink {
+            runner.cast(cloudshift).target_object(malignus).commit();
+            runner.resolve_top();
+            assert_eq!(runner.state().objects[&cloudshift].zone, Zone::Graveyard);
+            assert_eq!(runner.state().objects[&malignus].zone, Zone::Battlefield);
+            assert_ne!(
+                runner.state().objects[&malignus].incarnation,
+                original_incarnation
+            );
+            assert_eq!(runner.state().stack.len(), 1);
+        }
+
+        runner
+            .act(GameAction::PassPriority)
+            .expect("pass over Arcbond's trigger");
+        let events = runner
+            .act(GameAction::PassPriority)
+            .expect("resolve Arcbond's trigger")
+            .events;
+        assert_eq!(
+            runner.life(P0),
+            18,
+            "Arcbond deals two to the unshielded player"
+        );
+        assert_eq!(
+            runner.life(P1),
+            if blink { 20 } else { 18 },
+            "Mending Hands protects P1 only from the departed Malignus"
+        );
+        assert_eq!(runner.state().pending_damage_replacements.len(), 1);
+        assert_eq!(
+            runner.state().pending_damage_replacements[0].shield_kind,
+            ShieldKind::Prevention {
+                amount: PreventionAmount::Next(if blink { 2 } else { 4 }),
+            }
+        );
+        assert_eq!(
+            events.iter().any(|event| matches!(
+                event,
+                GameEvent::DamagePrevented { source_id, target: TargetRef::Player(player), amount: 2 }
+                    if *source_id == malignus && *player == P1
+            )),
+            blink
+        );
+        assert!(matches!(
+            runner.state().waiting_for,
+            WaitingFor::Priority { .. }
+        ));
+    }
+}
