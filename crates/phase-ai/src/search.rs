@@ -4690,7 +4690,7 @@ fn score_battlefield_entries(
             let Some(successor) = services.apply_candidate(state, &candidate) else {
                 continue;
             };
-            let score = services.evaluate_state_quiesced(&successor);
+            let score = services.evaluate_entry_outcome(&successor);
             if services.deadline.expired() {
                 UNEVALUATED_SCORE
             } else {

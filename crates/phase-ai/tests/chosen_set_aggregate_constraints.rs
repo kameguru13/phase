@@ -12,10 +12,20 @@ use engine::types::mana::{ManaType, ManaUnit};
 use engine::types::phase::Phase;
 use engine::types::zones::Zone;
 use phase_ai::config::AiConfig;
+use phase_ai::planner::PlannerServices;
+use phase_ai::policies::PolicyRegistry;
 use phase_ai::search::{choose_action, score_candidates_for_parallel_worker};
 use rand::{rngs::SmallRng, SeedableRng};
 
 fn eerie_board(other_card: &str, valakut: bool) -> (GameRunner, [ObjectId; 12]) {
+    eerie_board_with_opponent(other_card, valakut, None)
+}
+
+fn eerie_board_with_opponent(
+    other_card: &str,
+    valakut: bool,
+    opponent_permanent: Option<&str>,
+) -> (GameRunner, [ObjectId; 12]) {
     let db = CardDatabase::from_integration_fixture_cached().expect("integration card fixture");
     let mana = [
         ManaType::White,
@@ -35,6 +45,10 @@ fn eerie_board(other_card: &str, valakut: bool) -> (GameRunner, [ObjectId; 12]) 
         .with_mana_pool(P0, mana);
     scenario.with_library_top(P0, &["Plains"]);
     scenario.with_library_top(P1, &["Plains"]);
+    if let Some(name) = opponent_permanent {
+        scenario.with_life(P0, 20).with_life(P1, 20);
+        scenario.add_real_card(P1, name, Zone::Battlefield, &db);
+    }
     if valakut {
         scenario.with_life(P1, 5);
         scenario.add_real_card(P0, "Valakut, the Molten Pinnacle", Zone::Battlefield, &db);
@@ -123,6 +137,74 @@ fn eerie_ai_avoids_phages_entry_loss() {
         ));
         assert!(!runner.state().battlefield.is_empty());
     }
+}
+
+#[test]
+fn eerie_ai_avoids_phage_with_an_opposing_priority_decision() {
+    let board = || eerie_board_with_opponent("Phage the Untouchable", false, Some("Mogg Fanatic"));
+    let (mut losing, pool) = board();
+    let full_set = AiDecisionContract::issue(losing.state(), P0)
+        .candidates
+        .into_iter()
+        .find(|candidate| matches!(&candidate.action, GameAction::SelectCards { cards } if cards.len() == pool.len()))
+        .expect("the full set including Phage must be offered");
+    losing.act(full_set.action).expect("the Phage set is legal");
+
+    let (mut safe, pool) = board();
+    safe.act(GameAction::SelectCards {
+        cards: pool[..11].to_vec(),
+    })
+    .expect("the same lands can enter by themselves");
+    let config = AiConfig::default().into_measurement(42);
+    let policies = PolicyRegistry::default();
+    let mut services = PlannerServices::new_default(P0, &config, &policies);
+    let unsafe_score = services.evaluate_state_quiesced(losing.state());
+    let safe_score = services.evaluate_state_quiesced(safe.state());
+    assert!(
+        unsafe_score > safe_score,
+        "ordinary quiescence should favor the pending-loss board ({unsafe_score} vs {safe_score})"
+    );
+
+    losing.act(GameAction::PassPriority).unwrap();
+    assert!(matches!(
+        losing.state().waiting_for,
+        WaitingFor::Priority { player: P1 }
+    ));
+    assert_eq!(losing.state().stack.len(), 1);
+    let response = AiDecisionContract::issue(losing.state(), P1);
+    assert!(response
+        .candidates
+        .iter()
+        .any(|candidate| candidate.action == GameAction::PassPriority));
+    assert!(response.candidates.iter().any(|candidate| matches!(
+        candidate.action,
+        GameAction::ActivateAbility { source_id, .. }
+            if losing.state().objects[&source_id].name == "Mogg Fanatic"
+    )));
+    losing.advance_until_stack_empty();
+    assert!(matches!(
+        losing.state().waiting_for,
+        WaitingFor::GameOver { winner: Some(P1) }
+    ));
+
+    let (mut runner, pool) = board();
+    let action = choose_eerie(&runner, &config);
+    let GameAction::SelectCards { cards } = &action else {
+        panic!("expected SelectCards, got {action:?}");
+    };
+    assert!(
+        !cards.contains(&pool[11]),
+        "the AI included Phage: {cards:?}"
+    );
+    assert!(!cards.is_empty(), "the AI should return some lands");
+    runner.act(action).expect("the AI choice is legal");
+    runner.advance_until_stack_empty();
+    assert!(runner.state().stack.is_empty());
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::Priority { .. }
+    ));
+    assert!(is_alive(runner.state(), P0));
 }
 
 #[test]
