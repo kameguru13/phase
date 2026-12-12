@@ -1712,6 +1712,7 @@ it.each([
   "clears the departed room on departure during overlapping standings exits",
   "clears the departed room when leaving again from the departure screen",
   "keeps room recovery after a failed standings exit",
+  "retries standings exit after disconnect during the room read",
   "clears the departed room on departure during the standings room read",
   "keeps the recovered pod while its lazy route loads past responder expiry",
   "refuses the recovered seat after its original coordinator grace expires",
@@ -1790,7 +1791,8 @@ it.each([
     const repeatsStandingsExit = scenario === "clears the departed room on departure during overlapping standings exits";
     const exitsFromDeparture = scenario === "clears the departed room when leaving again from the departure screen";
     const failedStandingsExit = scenario === "keeps room recovery after a failed standings exit";
-    const leavesDuringRoomRead = repeatsStandingsExit || exitsFromDeparture
+    const disconnectsDuringLeaveRead = scenario === "retries standings exit after disconnect during the room read";
+    const leavesDuringRoomRead = repeatsStandingsExit || exitsFromDeparture || disconnectsDuringLeaveRead
       || scenario === "clears the departed room on departure during the standings room read";
     const leavesStandings = leavesDuringGuestRead || leavesDuringRoomRead || departureAcknowledgesLeave
       || failedStandingsExit || scenario === "clears the departed room after acknowledged standings exit";
@@ -2405,8 +2407,8 @@ it.each([
         if (failedStandingsExit) {
           await act(async () => { page?.getByRole("button", { name: "Return to Menu" }).click(); });
         }
-        const leaveFrame = async () => {
-          const frames = await Promise.all(sendDestinationFrame.mock.calls.map(([bytes]) =>
+        const leaveFrame = async (calls = sendDestinationFrame.mock.calls) => {
+          const frames = await Promise.all(calls.map(([bytes]) =>
             draftProtocol.decodeDraftWireMessage(bytes as Uint8Array)));
           return frames.filter((frame) => frame.type === "draft_leave");
         };
@@ -2448,27 +2450,66 @@ it.each([
               return loadRoom(...args);
             })
             : null;
+        const reconnectLink = disconnectsDuringLeaveRead ? new LinkedConnection(peer.id) : null;
+        const sendReconnectFrame = reconnectLink ? vi.spyOn(reconnectLink, "send").mockImplementation(() => {}) : null;
+        const reconnectDial = reconnectLink
+          ? vi.spyOn(connection, "dialPeer").mockReturnValueOnce(reconnectLink as unknown as TransportConnection)
+          : null;
+        const disconnectedWarning = reconnectLink ? vi.spyOn(console, "warn").mockImplementation(() => {}) : null;
         await act(async () => { page?.getByRole("button", { name: "Return to Menu" }).click(); });
         if (leaveRead) {
           try {
             await vi.waitFor(() => expect(leaveRead).toHaveBeenCalledOnce());
-            if (repeatsStandingsExit) {
-              expect(firstRead).toBeDefined();
-              await act(async () => { page?.getByRole("button", { name: "Return to Menu" }).click(); });
-              await vi.waitFor(() => expect(leaveRead).toHaveBeenCalledTimes(2));
-              await act(async () => {
-                releaseFirstRead?.();
-                await firstRead;
+            if (reconnectLink && sendReconnectFrame && reconnectDial && disconnectedWarning) {
+              await act(async () => { destinationLink.close(); });
+              await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+              expect(reconnectDial).toHaveBeenCalledOnce();
+              await act(async () => { releaseLeaveRead?.(); });
+              await vi.waitFor(() => {
+                expect(disconnectedWarning.mock.calls.some(([message]) =>
+                  message === "[DraftPodPage] Could not leave the draft:")
+                  || page?.queryByRole("link", { name: "Pod Draft" })).toBeTruthy();
               });
               expect(page.getByRole("heading", { name: "Draft Complete" })).toBeInTheDocument();
+              expect(destroyDestination).not.toHaveBeenCalled();
+              expect(draftPersistence.loadActiveDraftGuest()).toMatchObject({ capabilityId: matchHost.capabilityId });
+              expect(await loadRoom(matchHost, gameId)).toEqual(hostLaunch);
+              expect(await loadP2PSession(tokenKey)).not.toBeNull();
+              expect(await leaveFrame()).toHaveLength(1);
+              expect(sendReconnectFrame).not.toHaveBeenCalled();
+
+              reconnectLink.signalOpen();
+              await vi.waitFor(async () => {
+                expect(sendReconnectFrame).toHaveBeenCalledOnce();
+                expect(await draftProtocol.decodeDraftWireMessage(sendReconnectFrame.mock.calls[0][0] as Uint8Array))
+                  .toMatchObject({ type: "draft_reconnect", draftToken: matchHost.draftToken });
+              });
+              await act(async () => { await reconnectLink.simulateData(await draftProtocol.encodeDraftWireMessage({
+                type: "draft_reconnect_ack", draftProtocolVersion: draftProtocol.DRAFT_PROTOCOL_VERSION,
+                seatIndex: matchHost.seatIndex, draftCode: matchHost.draftCode,
+                view: { ...matchHostView, status: "Complete" }, workspaceState: null,
+              })); });
+            } else {
+              if (repeatsStandingsExit) {
+                expect(firstRead).toBeDefined();
+                await act(async () => { page?.getByRole("button", { name: "Return to Menu" }).click(); });
+                await vi.waitFor(() => expect(leaveRead).toHaveBeenCalledTimes(2));
+                await act(async () => {
+                  releaseFirstRead?.();
+                  await firstRead;
+                });
+                expect(page.getByRole("heading", { name: "Draft Complete" })).toBeInTheDocument();
+              }
+              expect(await leaveFrame()).toHaveLength(1);
+              await sendHostLeft(destinationLink);
+              await vi.waitFor(() => expect(draftPersistence.loadActiveDraftGuest()).toBeNull());
             }
-            expect(await leaveFrame()).toHaveLength(1);
-            await sendHostLeft(destinationLink);
-            await vi.waitFor(() => expect(draftPersistence.loadActiveDraftGuest()).toBeNull());
           } catch (error) {
             releaseFirstRead?.();
             releaseLeaveRead?.();
             throw error;
+          } finally {
+            disconnectedWarning?.mockRestore();
           }
         } else {
           await vi.waitFor(async () => expect(await leaveFrame()).toEqual([
@@ -2481,7 +2522,19 @@ it.each([
         const successorKey = roomTokenKey(successor);
         await p2pSession.saveP2PSessionStrict(successorKey, token);
         try {
-          if (leaveRead) {
+          if (reconnectLink && sendReconnectFrame) {
+            // The retry must use the room intent captured before this replacement.
+            await act(async () => { page?.getByRole("button", { name: "Return to Menu" }).click(); });
+            await vi.waitFor(async () => {
+              expect(await leaveFrame(sendReconnectFrame.mock.calls)).toEqual([
+                expect.objectContaining({ draftToken: matchHost.draftToken }),
+              ]);
+            });
+            await reconnectLink.simulateData(await draftProtocol.encodeDraftWireMessage({
+              type: "draft_leave_ack", draftProtocolVersion: draftProtocol.DRAFT_PROTOCOL_VERSION,
+              draftToken: matchHost.draftToken,
+            }));
+          } else if (leaveRead) {
             if (exitsFromDeparture) {
               expect(page.getByText("Host left the draft")).toBeInTheDocument();
               await act(async () => { page?.getByRole("button", { name: "Return to Menu" }).click(); });

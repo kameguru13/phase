@@ -1111,7 +1111,9 @@ mod tests {
             log.push_action(opponent, GameAction::PassPriority);
 
             let mut player = player_from(&initial, log.clone());
-            let replayed = player.seek(1).expect("a v9 bare pass still replays");
+            let replayed = player
+                .seek(1)
+                .expect("a current-format bare pass still replays");
             assert_eq!(replayed.priority_passes, BTreeSet::from([holder, teammate]));
 
             log.format_version = Some(8);
@@ -1177,7 +1179,7 @@ mod tests {
         assert_eq!(
             current
                 .seek(1)
-                .expect("a v9 bare pass still replays")
+                .expect("a current-format bare pass still replays")
                 .priority_passes,
             BTreeSet::from([representative])
         );

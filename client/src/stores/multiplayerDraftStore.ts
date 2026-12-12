@@ -1722,21 +1722,36 @@ function disposeOwnerAdapter(owner: InstalledDraftOwner, preserveSession: boolea
  * A native seat has no leave message: its leave is its adapter's dispose and,
  * for a leave that keeps no recovery, its capability's exact clear.
  */
-function leaveWait(owner: InstalledDraftOwner | null, preserveRecovery: boolean): Promise<void> | null {
+function leaveWait(
+  owner: InstalledDraftOwner | null,
+  preserveRecovery: boolean,
+  cleanup: DraftRoomLeaveReference | undefined,
+): Promise<void> | null {
   if (!owner) return null;
   switch (owner.role) {
     case "host":
       return disposeHostAdapter(owner.adapter, preserveRecovery);
     case "guest": {
       if (installedDraftOwner !== owner) return null;
-      if (preserveRecovery) return owner.adapter.dispose({ preserveRecovery });
       const pending = pendingGuestLeaves.get(owner);
-      if (!pending) return owner.adapter.dispose({ preserveRecovery });
+      if (preserveRecovery || !pending) return owner.adapter.dispose({ preserveRecovery }).then(() => undefined);
       return pending.wait ??= owner.adapter.dispose({
         preserveRecovery,
-        onLeaveAcknowledged: () => { void completeGuestLeaveRooms(pending); },
-      }).then(() => pending.completion).finally(() => {
+        onDisconnected: cleanup ? "retain" : "dispose",
+      }).then(async (outcome) => {
+        if (outcome === "disconnected") {
+          // Keep the validated room intent and allow a fresh Leave after reconnect.
+          pending.wait = undefined;
+          throw new Error("Draft host disconnected before sending leave");
+        }
+        try {
+          await (outcome === "acknowledged" ? completeGuestLeaveRooms(pending) : pending.completion);
+        } finally {
+          pendingGuestLeaves.delete(owner);
+        }
+      }, (error: unknown) => {
         pendingGuestLeaves.delete(owner);
+        throw error;
       });
     }
     case "native":
@@ -5057,7 +5072,7 @@ export const useMultiplayerDraftStore = create<
       return;
     }
 
-    const wait = leaveWait(owner, preserveRecovery);
+    const wait = leaveWait(owner, preserveRecovery, cleanup);
     if (wait) await settleUnlessReplaced(wait, replaced);
     const roomCleanup = pending?.completion ?? terminalCleanup;
     if (roomCleanup) await roomCleanup;

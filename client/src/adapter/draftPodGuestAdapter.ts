@@ -32,6 +32,8 @@ import type { DraftWorkspaceState } from "../components/draft/workspace/types";
 
 // ── Types ──────────────────────────────────────────────────────────────
 
+type DraftPodGuestDisposeOutcome = "disposed" | "acknowledged" | "terminal" | "disconnected";
+
 export type DraftPodGuestStatus =
   | "idle"
   | "connecting"
@@ -550,20 +552,23 @@ export class DraftPodGuestAdapter {
    */
   async dispose({
     preserveRecovery = true,
-    onLeaveAcknowledged,
-  }: { preserveRecovery?: boolean; onLeaveAcknowledged?: () => void } = {}): Promise<void> {
+    onDisconnected = "dispose",
+  }: { preserveRecovery?: boolean; onDisconnected?: "dispose" | "retain" } = {}): Promise<DraftPodGuestDisposeOutcome> {
+    const guest = this.guest;
+    if (!preserveRecovery && onDisconnected === "retain"
+        && (!guest || (!guest.isRecoveryRevoked && guest.hasNoLeaveSession))) {
+      return "disconnected";
+    }
+
+    let outcome: DraftPodGuestDisposeOutcome = "disposed";
     this.disposed = true;
-    if (this.guest) {
-      if (preserveRecovery) {
-        this.guest.dispose();
-      } else if (this.guest.isRecoveryRevoked || this.guest.hasNoLeaveSession) {
-        // Terminal host events already removed the capability, or no session
-        // can carry a leave to the host: nothing can acknowledge one, so the
-        // transport ends here and a capability still held stays recoverable.
-        this.guest.dispose();
+    if (guest) {
+      if (preserveRecovery || guest.isRecoveryRevoked || guest.hasNoLeaveSession) {
+        guest.dispose();
+        if (!preserveRecovery && guest.isRecoveryRevoked) outcome = "terminal";
       } else {
-        await this.guest.leave();
-        onLeaveAcknowledged?.();
+        await guest.leave();
+        outcome = "acknowledged";
       }
       this.guest = null;
     }
@@ -580,6 +585,7 @@ export class DraftPodGuestAdapter {
     this._seatIndex = null;
     this._draftCode = null;
     this.setStatus("idle");
+    return outcome;
   }
 }
 
