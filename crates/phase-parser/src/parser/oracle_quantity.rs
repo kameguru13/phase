@@ -1581,7 +1581,9 @@ fn parse_dealt_damage_phrase(input: &str) -> nom::IResult<&str, (), OracleError<
 /// a leading group size declines here and is left to the for-each expression
 /// grammar. The `not` guard is required because `parse_counter_type_typed`'s
 /// open `Generic` arm would otherwise accept "five" as a counter type.
-fn parse_counters_removed_phrase(input: &str) -> nom::IResult<&str, (), OracleError<'_>> {
+pub(super) fn parse_counters_removed_phrase(
+    input: &str,
+) -> nom::IResult<&str, (), OracleError<'_>> {
     fn counter_noun(input: &str) -> nom::IResult<&str, &str, OracleError<'_>> {
         alt((tag("counters"), tag("counter"))).parse(input)
     }

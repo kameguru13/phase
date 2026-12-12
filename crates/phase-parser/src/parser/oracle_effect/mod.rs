@@ -30201,9 +30201,24 @@ fn try_parse_shared_equal_to_quantity_compound(
     // (e.g. the gain-life "equal to" arm) would accept just the head conjunct
     // and silently drop the rest, so a decline must be an explicit
     // `Unimplemented` for the whole clause, never `None`.
-    let Some(qty) = parse_equal_to_count(rest_lower, ctx).filter(|qty| {
-        !is_difference_anaphor_placeholder(qty) && !quantity_reads_chain_local_result(qty)
-    }) else {
+    // CR 608.2h: both conjuncts read the same settled removal result.
+    // The chain builder binds this provisional reference to its producer.
+    let removed_count = all_consuming((
+        super::oracle_quantity::parse_counters_removed_phrase,
+        tag(" this way"),
+        opt(tag(".")),
+    ))
+    .parse(rest_lower.trim())
+    .is_ok()
+    .then_some(QuantityExpr::Ref {
+        qty: QuantityRef::InstructionResultAmount { producer: None },
+    });
+    let Some(qty) = removed_count
+        .or_else(|| parse_equal_to_count(rest_lower, ctx))
+        .filter(|qty| {
+            !is_difference_anaphor_placeholder(qty) && !quantity_reads_chain_local_result(qty)
+        })
+    else {
         return Some(parsed_clause(Effect::unimplemented(
             "shared_equal_to_quantity_compound",
             tp.original,

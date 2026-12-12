@@ -1224,22 +1224,27 @@ pub(super) fn try_parse_remove_counter(lower: &str, ctx: &mut ParseContext) -> O
     })?;
     let target_text = target_text.trim();
 
-    // CR 608.2d: "remove any number of counters from among <objects>" distributes
-    // the removal, at resolution, among any number of UNTARGETED permanents — a
-    // MULTI-SOURCE choice. The single-source interactive path (Rhys, Tetravus)
-    // cannot model "from among", so leave such cards Unimplemented (out of scope)
-    // rather than silently collapsing them to a single-source removal (Galloping
-    // Lizrog, Eventide's Shadow, and the capped "remove up to three stun
-    // counters from among all permanents" of Sensational Spider-Man). Scoped to
-    // the `UpTo` ("any number" / "up to N") branches so non-interactive removals
-    // are untouched.
-    if count.is_up_to()
-        && nom_on_lower(target_text, target_text, |i| {
-            value((), tag("among ")).parse(i)
-        })
-        .is_some()
+    // CR 115.10a + CR 608.2d: "from among" distributes the choice at
+    // resolution across an untargeted battlefield population.
+    if let Some(((), population)) = nom_on_lower(target_text, target_text, |i| {
+        value((), tag("among ")).parse(i)
+    })
+    .filter(|_| count.is_up_to())
     {
-        return None;
+        if classify_removal_source(population) != RemovalSource::Mass
+            || contains_target_word(population)
+        {
+            return None;
+        }
+        let (target, remainder) = resolve_counter_target_with_remainder(population, ctx);
+        return removable_population_is_admissible(&target, remainder).then_some(
+            Effect::RemoveCounter {
+                counter_type,
+                count,
+                target,
+                scope: CounterRemovalScope::Among,
+            },
+        );
     }
 
     // CR 115.10a + CR 608.2d: a recipient the text chooses ("a creature you
@@ -1404,11 +1409,15 @@ fn mass_removal_is_admissible(
         | QuantityExpr::Difference { .. }
         | QuantityExpr::Max { .. } => false,
     };
+    count_is_supported && removable_population_is_admissible(target, remainder)
+}
+
+fn removable_population_is_admissible(target: &TargetFilter, remainder: &str) -> bool {
     target.names_enumerable_population()
+        && !target.contains_source_attachment_host()
         && !target.is_context_ref()
         && remainder.trim().is_empty()
         && recipient_zone_is_battlefield(target)
-        && count_is_supported
 }
 
 /// CR 115.1d + CR 122.1: Extract the fixed resolution-time selection in
@@ -5525,13 +5534,15 @@ mod tests {
         assert_eq!(scope_of(&admitted), CounterRemovalScope::All);
     }
 
-    /// N2: Sensational Spider-Man's "up to three ... from among all permanents"
-    /// is still refused by the multi-source "from among" rule, not reclassified.
     #[test]
-    fn up_to_from_among_stays_refused() {
+    fn up_to_from_among_names_an_untargeted_population() {
         let text = "remove up to three stun counters from among all permanents";
-        assert!(remove_counter(text).is_none());
-        // Reach guard: the same count and kind parse against a single target.
+        let among = remove_counter(text).expect("from-among removal parses");
+        assert_eq!(scope_of(&among), CounterRemovalScope::Among);
+        assert!(matches!(among, Effect::RemoveCounter {
+            counter_type: Some(CounterType::Stun), count, ..
+        } if count == QuantityExpr::up_to(QuantityExpr::Fixed { value: 3 })));
+        // The same count and kind parse against a single target.
         let single = remove_counter("remove up to three stun counters from target permanent")
             .expect("single up-to removal parses");
         assert_eq!(scope_of(&single), CounterRemovalScope::Single);

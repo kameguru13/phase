@@ -29406,6 +29406,9 @@ fn trigger_coalition_relic_charge_counter_drain() {
         "sub-ability is not its own optional choice — only the root prompts the player"
     );
 
+    assert!(execute.declares_return_result.is_none());
+    assert!(sub.reads_return_result.is_none());
+
     match &*sub.effect {
         Effect::Mana {
             produced,
