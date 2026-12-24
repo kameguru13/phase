@@ -970,6 +970,55 @@ fn jaws_relentless_predator_census_row_is_retired() {
     assert_eq!(restored, raw);
 }
 
+fn assert_cost_card_row_retired(key: &str, class: MisparseClass) {
+    let committed = ConfirmedMisparses::committed();
+    assert_eq!(
+        committed.class_of(key),
+        None,
+        "{key} is still in the census"
+    );
+
+    let raw: Map<String, Value> = [(key.to_string(), fixture()[key].clone())]
+        .into_iter()
+        .collect();
+    let db = database(&raw);
+    let face = db.get_face_by_name(key).expect("fixture face");
+    assert_eq!(face.metadata.confirmed_misparse, None, "{key}");
+    let current = report(&db);
+    assert!(
+        current[key].supported,
+        "{key}: {:?}",
+        current[key].gap_details
+    );
+    assert!(current[key].gap_details.is_empty(), "{key}");
+
+    let marked = stamped_export(&raw, &one_row(key, class));
+    let before = report(&database(&marked));
+    assert!(!before[key].supported, "{key}");
+    assert_eq!(handlers(&before[key]), [class.handler()], "{key}");
+    assert_eq!(stamped_export(&marked, committed), raw, "{key}");
+}
+
+/// Runtime witnesses live in `census_release_cost_cards.rs`.
+#[test]
+fn cost_card_census_rows_are_retired() {
+    for (key, class) in [
+        ("bigger on the inside", MisparseClass::WrongDuration),
+        ("boommobile", MisparseClass::Other),
+        ("firecat blitz", MisparseClass::CostWrong),
+        ("gargantuan leech", MisparseClass::WrongZone),
+        ("immoral bargain", MisparseClass::CostWrong),
+        ("origin of thor", MisparseClass::TargetWrong),
+        ("panoptic projektor", MisparseClass::DroppedQualifier),
+        ("quicken", MisparseClass::WrongDuration),
+        ("storm, force of nature", MisparseClass::WrongDuration),
+        ("tardis", MisparseClass::WrongDuration),
+        ("thelon's curse", MisparseClass::DroppedQualifier),
+    ] {
+        assert_cost_card_row_retired(key, class);
+    }
+}
+
 fn eligible_schemes(db: &CardDatabase) -> usize {
     db.face_iter()
         .filter(|(_, face)| {
