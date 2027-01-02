@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 
+use crate::database::synthesis::KeywordTriggerInstaller;
 use crate::game::ability_scan::for_each_resolution_count_reader;
 use crate::game::conditions::eval_is_monarch;
 use crate::game::cost_payability::AbilityCostPayability;
@@ -33,7 +34,9 @@ use crate::types::zones::Zone;
 use crate::types::SpellCastRecord;
 
 use super::engine::EngineError;
-use crate::game::functioning_abilities::{active_static_definitions, static_kind_present};
+use crate::game::functioning_abilities::{
+    active_static_definitions, static_functions_in_zone, static_kind_present,
+};
 use crate::types::events::GameEvent;
 use crate::types::identifiers::{ObjectId, ObjectIncarnationRef};
 
@@ -1585,27 +1588,88 @@ pub(crate) fn object_reads_resolution_count(state: &GameState, key: &AbilityReso
     };
     let reads = |def: &AbilityDefinition| def.reads_ability_use_count(AbilityUseTally::Resolved);
     let named = resolution_definitions(source, key);
-    if !named.is_empty() {
-        return named.into_iter().flatten().any(reads);
+    if named.iter().flatten().any(|def| reads(def)) {
+        return true;
     }
     // CR 611.3b: when a suppressing effect ends, a hidden grant can return.
     // CR 400.7: changing zones starts a new object's count.
     match key {
+        AbilityResolutionKey::Activated(_) if !named.is_empty() => false,
         AbilityResolutionKey::Activated(key) => state
             .objects
             .values()
             .flat_map(object_abilities)
             .any(|def| reads(def) && same_ability_text(def, key)),
-        AbilityResolutionKey::Indexed { .. } => {
-            state.battlefield.contains(&source.id) && may_regain_counting_trigger(state, source)
+        AbilityResolutionKey::Indexed { ability_index, .. } => {
+            *ability_index >= source.base_trigger_definitions.len()
+                && state.battlefield.contains(&source.id)
+                && may_regain_counting_trigger(state, source, *ability_index)
         }
     }
 }
 
+fn saved_statics(obj: &GameObject) -> impl Iterator<Item = &StaticDefinition> {
+    obj.static_definitions
+        .iter_all()
+        .chain(obj.base_static_definitions.iter())
+}
+
+/// Whether `modification` can add a trigger, directly or through a static it confers.
+fn installs_triggers(modification: &ContinuousModification) -> bool {
+    match modification {
+        ContinuousModification::AddKeyword { keyword } => {
+            !KeywordTriggerInstaller::triggers_for(keyword).is_empty()
+        }
+        ContinuousModification::CopyValues { values, .. } => values
+            .static_definitions
+            .iter()
+            .flat_map(|def| &def.modifications)
+            .any(installs_triggers),
+        ContinuousModification::GrantTrigger { .. }
+        | ContinuousModification::GrantAllTriggeredAbilitiesOf { .. }
+        | ContinuousModification::GrantStaticAbility { .. }
+        | ContinuousModification::AddChosenKeyword
+        | ContinuousModification::AddDynamicKeyword { .. } => true,
+        _ => false,
+    }
+}
+
+/// CR 613.1f + CR 613.7: whether `grant`, printed on `obj`, is the only effect that
+/// can give `obj` triggers, so they follow its printed ones.
+fn is_sole_trigger_grant(
+    state: &GameState,
+    obj: &GameObject,
+    grant: &ContinuousModification,
+) -> bool {
+    obj.base_static_definitions
+        .iter()
+        .flat_map(|def| &def.modifications)
+        .filter(|modification| installs_triggers(modification))
+        .eq([grant])
+        && !state
+            .objects
+            .values()
+            .filter(|other| other.id != obj.id)
+            .flat_map(|other| saved_statics(other).map(move |def| (other, def)))
+            // CR 113.6: a static in a library or hand gives nothing.
+            .filter(|(other, def)| {
+                other.zone == Zone::Battlefield || static_functions_in_zone(other, def)
+            })
+            .filter(|(_, def)| *static_affected_filter(def) != TargetFilter::SelfRef)
+            .flat_map(|(_, def)| &def.modifications)
+            .chain(
+                state
+                    .transient_continuous_effects
+                    .iter()
+                    .flat_map(|effect| &effect.modifications),
+            )
+            .any(installs_triggers)
+}
+
 /// CR 611.3b: look for a saved static grant that can restore a resolution-count
-/// reader. Older saves also indexed activations, so a slot alone does not name
-/// a trigger.
-fn may_regain_counting_trigger(state: &GameState, source: &GameObject) -> bool {
+/// reader in slot `index`. Older saves also indexed activations, so a slot alone
+/// does not name a trigger.
+fn may_regain_counting_trigger(state: &GameState, source: &GameObject, index: usize) -> bool {
     let reads = |def: &AbilityDefinition| def.reads_ability_use_count(AbilityUseTally::Resolved);
     state.objects.values().any(|grantor| {
         let recipient = FilterContext::from_source(state, grantor.id);
@@ -1616,18 +1680,41 @@ fn may_regain_counting_trigger(state: &GameState, source: &GameObject) -> bool {
             } else if let ContinuousModification::GrantAllTriggeredAbilitiesOf { source: cards } =
                 modification
             {
+                let chosen = cards.references_chosen_card();
+                let fixed = chosen
+                    && grantor.id == source.id
+                    && is_sole_trigger_grant(state, source, modification);
                 state.objects.values().any(|card| {
-                    trigger_effects(card).any(reads)
-                        && matches_target_filter(state, card.id, cards, &provider)
+                    // CR 607.2a + CR 607.2d: another linked creature can replace the choice.
+                    let matches =
+                        |f: &TargetFilter| matches_target_filter(state, card.id, f, &provider);
+                    let eligible =
+                        |leg: &TargetFilter| leg.references_chosen_card() || matches(leg);
+                    let selectable = chosen
+                        && card.card_types.core_types.contains(&CoreType::Creature)
+                        && matches(&TargetFilter::ExiledBySource)
+                        && match cards {
+                            TargetFilter::And { filters } => filters.iter().all(eligible),
+                            _ => true,
+                        };
+                    if !selectable && !matches(cards) {
+                        return false;
+                    }
+                    let triggers = || card.trigger_definitions.iter_all().map(|e| &e.definition);
+                    if !fixed || !triggers().eq(card.base_trigger_definitions.iter()) {
+                        return trigger_effects(card).any(reads);
+                    }
+                    triggers()
+                        .filter(|t| !t.is_standalone_attack_exert_permission())
+                        .nth(index - source.base_trigger_definitions.len())
+                        .and_then(|t| t.execute.as_deref())
+                        .is_some_and(reads)
                 })
             } else {
                 false
             }
         };
-        grantor
-            .static_definitions
-            .iter_all()
-            .chain(grantor.base_static_definitions.iter())
+        saved_statics(grantor)
             .filter(|def| def.modifications.iter().any(grants_reader))
             .any(|def| {
                 matches_target_filter(state, source.id, &static_affected_filter(def), &recipient)

@@ -11148,7 +11148,7 @@ impl<'a> ResolutionCountLimits<'a> {
     }
 }
 
-/// CR 608.2c + CR 732.2a: keep each count a branch reads, capped just past the
+/// CR 608.2c + CR 733.2a: keep each count a branch reads, capped just past the
 /// largest threshold, since every comparison answers alike beyond it.
 fn project_resolution_counts(state: &GameState, projected: &mut GameState) {
     if state.ability_resolutions_this_turn.is_empty()

@@ -9,7 +9,7 @@ use engine::types::ability::{AbilityUseTally, TargetRef};
 use engine::types::actions::GameAction;
 use engine::types::counter::CounterType;
 use engine::types::game_state::{
-    AbilityResolutionKey, CastPaymentMode, GameState, PersistedGameState, WaitingFor,
+    AbilityResolutionKey, CastPaymentMode, GameState, ManaChoice, PersistedGameState, WaitingFor,
 };
 use engine::types::identifiers::ObjectId;
 use engine::types::keywords::Keyword;
@@ -25,11 +25,15 @@ use serde_json::Value;
 fn board() -> (GameScenario, ObjectId) {
     let mut s = GameScenario::new();
     s.at_phase(Phase::PreCombatMain);
-    let blink = s.add_spell_to_hand_from_oracle(
+    let blink = cloudshift(&mut s);
+    (s, blink)
+}
+
+fn cloudshift(s: &mut GameScenario) -> ObjectId {
+    s.add_spell_to_hand_from_oracle(
         P0, "Cloudshift", true,
         "Exile target creature you control, then return that card to the battlefield under your control.",
-    ).id();
-    (s, blink)
+    ).id()
 }
 
 fn blink(r: &mut GameRunner, spell: ObjectId, id: ObjectId) {
@@ -277,7 +281,7 @@ fn regeneration_preserves_count() {
     mana(&mut r, P0);
 }
 
-// CR 732.2a: a loop sample keeps the count while a later landfall can still read it.
+// CR 733.2a: a loop sample keeps the count while a later landfall can still read it.
 #[test]
 fn loop_samples_keep_a_readable_count() {
     let (mut s, _) = board();
@@ -932,19 +936,8 @@ fn koh_borrows_landfall(
     settled(&r);
     assert_eq!(r.state().objects[&omnath].zone, Zone::Exile);
 
-    activate(&mut r, koh);
+    choose_exiled(&mut r, koh, omnath, &[omnath]);
     assert_eq!(r.life(P0), 19);
-    r.pass_both_players();
-    let WaitingFor::ChooseFromZoneChoice { player, cards, .. } = &r.state().waiting_for else {
-        panic!("{:?}", r.state().waiting_for);
-    };
-    assert_eq!(*player, P0);
-    assert_eq!(cards.as_slice(), &[omnath]);
-    r.act(GameAction::SelectCards {
-        cards: vec![omnath],
-    })
-    .unwrap();
-    settled(&r);
 
     fetch(&mut r, land, koh);
     let key = ability_resolution_key(r.state().stack.back().unwrap().ability().unwrap()).unwrap();
@@ -984,12 +977,7 @@ fn a_hidden_trigger_grant_can_read_the_shared_count() {
 #[test]
 fn a_returned_koh_cannot_read_the_borrowed_landfalls_count() {
     let (mut s, spell) = board();
-    let again = s
-        .add_spell_to_hand_from_oracle(
-            P0, "Cloudshift", true,
-            "Exile target creature you control, then return that card to the battlefield under your control.",
-        )
-        .id();
+    let again = cloudshift(&mut s);
     let (mut r, koh, key) = koh_borrows_landfall(s, spell);
     blink(&mut r, again, koh);
     r.act(GameAction::ChooseTarget { target: None }).unwrap();
@@ -997,6 +985,241 @@ fn a_returned_koh_cannot_read_the_borrowed_landfalls_count() {
     settled(&r);
     let restored = load_legacy(shared_save(&r)).unwrap();
     assert_eq!(restored.ability_resolutions_this_turn.get(&key), None);
+}
+
+const NISSA: &str = "Nissa, Resurgent Animist";
+
+fn assert_borrowed(r: &GameRunner, koh: ObjectId, slot: usize, donor: ObjectId, position: usize) {
+    let objects = &r.state().objects;
+    let trigger = &objects[&koh]
+        .trigger_definitions
+        .get(slot)
+        .unwrap()
+        .definition;
+    assert_eq!(
+        trigger.description,
+        objects[&donor].base_trigger_definitions[position].description
+    );
+}
+
+fn nissa_landfall(r: &mut GameRunner, koh: ObjectId, slot: usize) {
+    let before = r.state().players[0].mana_pool.total();
+    next_landfall(r, koh);
+    assert_eq!(
+        ability_resolution_key(r.state().stack.back().unwrap().ability().unwrap()),
+        Some(AbilityResolutionKey::Indexed {
+            source: koh,
+            ability_index: slot
+        })
+    );
+    r.pass_both_players();
+    assert!(matches!(
+        r.state().waiting_for,
+        WaitingFor::ChooseManaColor { player: P0, .. }
+    ));
+    r.act(GameAction::ChooseManaColor {
+        choice: ManaChoice::SingleColor(ManaType::Green),
+        count: 1,
+    })
+    .unwrap();
+    settled(r);
+    assert_eq!(r.state().players[0].mana_pool.total(), before + 1);
+}
+
+// CR 400.7: the old slot 3 count belongs to the departed Koh; Nissa is in slot 2.
+#[test]
+fn released_koh_starts_nissas_landfalls_in_the_first_borrowed_slot() {
+    let wire = released_wire(
+        include_bytes!("../fixtures/legacy_saves/v0_145_0/koh_omnath_landfall_then_nissa.json.gz"),
+        25,
+    );
+    let mut r = resume(wire.clone());
+    let koh = named(&r, "Koh, the Face Stealer", Zone::Battlefield);
+    assert_eq!(
+        wire["state"]["ability_resolutions_this_turn"][format!("{}_3", koh.0)],
+        1
+    );
+    let elves = named(&r, "Llanowar Elves", Zone::Library);
+    assert_borrowed(&r, koh, 2, named(&r, NISSA, Zone::Exile), 0);
+    assert!(r.state().objects[&koh].trigger_definitions.get(3).is_none());
+    assert!(!r.state().ability_resolutions_this_turn.contains_key(
+        &AbilityResolutionKey::Indexed {
+            source: koh,
+            ability_index: 3,
+        }
+    ));
+    let hand = r.state().players[0].hand.clone();
+    nissa_landfall(&mut r, koh, 2);
+    assert_eq!(r.state().players[0].hand, hand);
+    assert_eq!(r.state().objects[&elves].zone, Zone::Library);
+    nissa_landfall(&mut r, koh, 2);
+    assert!(r.state().players[0].hand.contains(&elves));
+}
+
+fn choose_exiled(r: &mut GameRunner, koh: ObjectId, card: ObjectId, options: &[ObjectId]) {
+    activate(r, koh);
+    r.pass_both_players();
+    let WaitingFor::ChooseFromZoneChoice {
+        player: P0, cards, ..
+    } = &r.state().waiting_for
+    else {
+        panic!("{:?}", r.state().waiting_for);
+    };
+    assert_eq!(cards.len(), options.len());
+    assert!(options.iter().all(|id| cards.contains(id)));
+    r.act(GameAction::SelectCards { cards: vec![card] })
+        .unwrap();
+    settled(r);
+}
+
+fn blink_into_nissa(r: &mut GameRunner, spell: ObjectId, koh: ObjectId, nissa: ObjectId) {
+    blink(r, spell, koh);
+    assert!(matches!(
+        r.state().waiting_for,
+        WaitingFor::TriggerTargetSelection { player: P0, .. }
+    ));
+    r.act(GameAction::ChooseTarget {
+        target: Some(TargetRef::Object(nissa)),
+    })
+    .unwrap();
+    r.pass_both_players();
+    assert_eq!(r.state().objects[&nissa].zone, Zone::Exile);
+    choose_exiled(r, koh, nissa, &[nissa]);
+}
+
+// CR 113.6 + CR 604.1: neither a Sliver in the library nor the opponent's Koh grants this Koh a trigger.
+#[test]
+fn a_hidden_nissa_grant_cannot_read_the_old_second_slot() {
+    let (mut s, spell) = board();
+    let db = CardDatabase::from_integration_fixture_cached().unwrap();
+    s.add_real_card(P0, "Thorncaster Sliver", Zone::Library, &db);
+    s.add_real_card(P1, "Koh, the Face Stealer", Zone::Battlefield, &db);
+    let nissa = s.add_real_card(P1, NISSA, Zone::Battlefield, &db);
+    let again = cloudshift(&mut s);
+    let dress = dress_down(&mut s);
+    let (mut r, koh, key) = koh_borrows_landfall(s, spell);
+    blink_into_nissa(&mut r, again, koh, nissa);
+    assert_borrowed(&r, koh, 2, nissa, 0);
+    r.cast(dress).resolve();
+    r.advance_until_stack_empty();
+    settled(&r);
+    assert!(r.state().objects[&koh].trigger_definitions.is_empty());
+    let wire = shared_save(&r);
+    assert_eq!(
+        wire["state"]["ability_resolutions_this_turn"][format!("{}_3", koh.0)],
+        1
+    );
+    assert!(!load_legacy(wire)
+        .unwrap()
+        .ability_resolutions_this_turn
+        .contains_key(&key));
+}
+
+fn replace_omnath(donor: &str) -> (GameRunner, ObjectId, ObjectId) {
+    let (mut s, spell) = board();
+    let db = CardDatabase::from_integration_fixture_cached().unwrap();
+    let card = s.add_real_card(P1, donor, Zone::Battlefield, &db);
+    let murder = s
+        .add_spell_to_hand_from_oracle(P0, "Murder", true, "Destroy target creature.")
+        .id();
+    let (mut r, koh, key) = koh_borrows_landfall(s, spell);
+    let incarnation = r.state().objects[&koh].incarnation;
+    let omnath = named(&r, "Omnath, Locus of Creation", Zone::Exile);
+    assert_borrowed(&r, koh, 3, omnath, 1);
+    r.cast(murder).target_object(card).commit();
+    r.pass_both_players();
+    answer_optional(&mut r, koh, true);
+    assert_eq!(r.state().objects[&card].zone, Zone::Exile);
+    choose_exiled(&mut r, koh, card, &[omnath, card]);
+    assert_eq!(r.state().objects[&koh].incarnation, incarnation);
+    assert_eq!(
+        key,
+        AbilityResolutionKey::Indexed {
+            source: koh,
+            ability_index: 3
+        }
+    );
+    assert_eq!(r.state().ability_resolutions_this_turn.get(&key), Some(&1));
+    assert_borrowed(&r, koh, 2, card, 0);
+    (r, koh, card)
+}
+
+// CR 607.2d: Omnath is still exiled with this Koh, so slot 3 can count again.
+#[test]
+fn koh_can_choose_omnath_again_after_nissa() {
+    let (r, koh, _) = replace_omnath(NISSA);
+    assert!(r.state().objects[&koh].trigger_definitions.get(3).is_none());
+    assert_shared_count_refused(shared_save(&r));
+}
+
+// CR 607.2d: Mulldrifter's trigger fills slot 3 only until Koh chooses Omnath again.
+#[test]
+fn koh_can_replace_a_noncounting_trigger_in_the_same_slot() {
+    let (r, koh, card) = replace_omnath("Mulldrifter");
+    assert_borrowed(&r, koh, 3, card, 1);
+    let trigger = &r.state().objects[&koh]
+        .trigger_definitions
+        .get(3)
+        .unwrap()
+        .definition;
+    assert!(!trigger
+        .execute
+        .as_ref()
+        .unwrap()
+        .reads_ability_use_count(AbilityUseTally::Resolved));
+    assert_shared_count_refused(shared_save(&r));
+}
+
+// CR 613.7: another Nexus would put Thorncaster's older grant before Nissa's trigger again.
+#[test]
+fn an_earlier_sliver_grant_can_move_nissas_landfall_back_to_slot_three() {
+    let (mut s, spell) = board();
+    let db = CardDatabase::from_integration_fixture_cached().unwrap();
+    let sliver = s.add_real_card(P0, "Thorncaster Sliver", Zone::Battlefield, &db);
+    let nexus = s.add_real_card(P0, "Maskwood Nexus", Zone::Battlefield, &db);
+    let koh = s.add_real_card(P0, "Koh, the Face Stealer", Zone::Battlefield, &db);
+    let nissa = s.add_real_card(P1, NISSA, Zone::Battlefield, &db);
+    let remove = s
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Disenchant",
+            true,
+            "Destroy target artifact or enchantment.",
+        )
+        .id();
+    wilds(&mut s, P0);
+    s.add_real_card(P0, "Island", Zone::Library, &db);
+    let mut r = s.build();
+    r.state_mut().all_creature_types = db.creature_type_vocabulary().to_vec();
+    blink_into_nissa(&mut r, spell, koh, nissa);
+    assert_eq!(
+        r.state().objects[&koh]
+            .trigger_definitions
+            .get(2)
+            .unwrap()
+            .definition
+            .description,
+        r.state().objects[&sliver]
+            .trigger_definitions
+            .get(0)
+            .unwrap()
+            .definition
+            .description
+    );
+    assert_borrowed(&r, koh, 3, nissa, 0);
+    nissa_landfall(&mut r, koh, 3);
+    r.cast(remove).target_object(nexus).commit();
+    r.pass_both_players();
+    settled(&r);
+    assert_eq!(r.state().objects[&nexus].zone, Zone::Graveyard);
+    assert_borrowed(&r, koh, 2, nissa, 0);
+    assert!(r.state().objects[&koh].trigger_definitions.get(3).is_none());
+    let key = AbilityResolutionKey::Indexed {
+        source: koh,
+        ability_index: 3,
+    };
+    assert_eq!(r.state().ability_resolutions_this_turn.get(&key), Some(&1));
+    assert_shared_count_refused(shared_save(&r));
 }
 
 #[test]
@@ -1107,13 +1330,13 @@ fn loop_samples_keep_a_dead_omnaths_count() {
     assert!(equal(4, 5));
 }
 
-fn answer_rings(r: &mut GameRunner, rings: ObjectId, accept: bool) {
-    assert_eq!(r.state().stack.back().unwrap().source_id, rings);
+fn answer_optional(r: &mut GameRunner, source: ObjectId, accept: bool) {
+    assert_eq!(r.state().stack.back().unwrap().source_id, source);
     r.pass_both_players();
     assert!(
         matches!(r.state().waiting_for, WaitingFor::OptionalEffectChoice {
         player: P0, source_id, ..
-    } if source_id == rings),
+    } if source_id == source),
         "{:?}",
         r.state().waiting_for
     );
@@ -1146,7 +1369,7 @@ fn pending_rings() -> (GameRunner, ObjectId, ObjectId, ObjectId) {
     let mut r = s.build();
     for _ in 0..2 {
         activate(&mut r, igniter);
-        answer_rings(&mut r, rings, false);
+        answer_optional(&mut r, rings, false);
         r.pass_both_players();
         settled(&r);
     }
@@ -1193,7 +1416,7 @@ fn copy_is_the_third(mut r: GameRunner, rings: ObjectId, igniter: ObjectId, bear
     let live = live_counts(&r, igniter);
     assert_eq!(departed_counts(&r, igniter), [2]);
     let before = r.state().players[0].mana_pool.total();
-    answer_rings(&mut r, rings, true);
+    answer_optional(&mut r, rings, true);
     assert_eq!(r.state().players[0].mana_pool.total() + 2, before);
     assert_eq!(r.state().stack.len(), 1);
     assert_eq!(r.state().stack[0].source_id, igniter);
@@ -1216,7 +1439,7 @@ fn rings_loop_keeps_only_referenced_counts() {
         &sample(&r, 4),
         &sample(&r, 5)
     ));
-    answer_rings(&mut r, rings, false);
+    answer_optional(&mut r, rings, false);
     settled(&r);
     assert!(!r.state().departed_activated_abilities.is_empty());
     assert!(loop_states_equal_modulo_resources(
