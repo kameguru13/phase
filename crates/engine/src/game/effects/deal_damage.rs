@@ -5674,14 +5674,18 @@ fn player_rank(order: &[PlayerId], player: PlayerId) -> usize {
         .unwrap_or(usize::MAX)
 }
 
-/// CR 616.1: the APNAP rank of the player a damage recipient makes choose: a player recipient,
-/// or an object recipient's controller.
+/// CR 616.1: the APNAP rank of a damage recipient's [`affected_player`].
 fn affected_rank(state: &GameState, order: &[PlayerId], target: &TargetRef) -> usize {
-    let affected = match target {
+    affected_player(state, target).map_or(usize::MAX, |player| player_rank(order, player))
+}
+
+/// CR 616.1: the player a damage recipient makes choose: a player recipient, or an object
+/// recipient's controller.
+fn affected_player(state: &GameState, target: &TargetRef) -> Option<PlayerId> {
+    match target {
         TargetRef::Player(player) => Some(*player),
         TargetRef::Object(id) => state.objects.get(id).map(|object| object.controller),
-    };
-    affected.map_or(usize::MAX, |player| player_rank(order, player))
+    }
 }
 
 /// CR 616.1 + CR 101.4: an order choice a redirect just handed to `chooser` while the parked
@@ -9496,6 +9500,27 @@ fn collect_all_damage_objects(
     Ok(Some((ctx, matching_objects)))
 }
 
+/// CR 608.2f: whether each recipient of a group damage reads the amount for its own player
+/// ("deals damage to that player and each creature that player controls equal to …"). An
+/// enclosing player loop has already said who "that player" is.
+pub(in crate::game) fn damage_uses_affected_player(ability: &ResolvedAbility) -> bool {
+    ability.scoped_player.is_none()
+        && ability.player_scope.is_none()
+        && damage_amount_uses_affected_player(&ability.effect)
+}
+
+/// Whether a group damage's amount names "that player".
+pub(in crate::game) fn damage_amount_uses_affected_player(effect: &Effect) -> bool {
+    use crate::types::ability::{PlayerScope, QuantityRef};
+    let Effect::DamageAll { amount, .. } = effect else {
+        return false;
+    };
+    amount.any_ref(&mut |qty| match qty {
+        QuantityRef::ObjectCount { filter } => filter.uses_scoped_player_controller(),
+        _ => qty.player_scope() == Some(&PlayerScope::ScopedPlayer),
+    })
+}
+
 fn collect_all_damage(
     state: &GameState,
     ability: &ResolvedAbility,
@@ -9523,7 +9548,8 @@ fn collect_all_damage(
     // reads the caster-chosen X. Recipient-relative quantities defer resolution
     // into the per-recipient loop below.
     let amount_uses_recipient = quantity_expr_uses_recipient(amount);
-    let shared_num_dmg = if amount_uses_recipient {
+    let per_player = damage_uses_affected_player(ability);
+    let shared_num_dmg = if amount_uses_recipient || per_player {
         None
     } else {
         Some(resolve_quantity_with_targets(state, amount, ability).max(0) as u32)
@@ -9562,6 +9588,15 @@ fn collect_all_damage(
         .map(|target| {
             let dmg = match (shared_num_dmg, &target) {
                 (Some(dmg), _) => dmg,
+                (None, recipient) if per_player => {
+                    // CR 608.2f: read every amount before applying any damage.
+                    affected_player(state, recipient).map_or(0, |player| {
+                        crate::game::quantity::resolve_quantity_scoped_for_ability(
+                            state, amount, ability, player,
+                        )
+                        .max(0) as u32
+                    })
+                }
                 (None, TargetRef::Object(id)) => {
                     resolve_quantity_with_targets_and_recipient(state, amount, ability, *id).max(0)
                         as u32
@@ -14896,6 +14931,36 @@ Planeswalkers you control have \"[+2]: This planeswalker deals 1 damage to each 
              for \"you control\" — only source_id (object identity) is \
              overridden to the resolved damage source, not source_controller"
         );
+    }
+
+    #[test]
+    fn an_outer_player_binding_takes_precedence_over_the_damage_recipient() {
+        use crate::game::scenario::{GameScenario, P0, P1};
+        let mut s = GameScenario::new();
+        s.at_phase(crate::types::phase::Phase::PreCombatMain);
+        let spell = s.add_spell_to_hand_from_oracle(P0,"Incite Rebellion",false,"For each player, Incite Rebellion deals damage to that player and each creature that player controls equal to the number of creatures they control.").id();
+        let bears = [P0, P1, P1].map(|p| s.add_creature(p, "Grizzly Bears", 2, 2).id());
+        let mut r = s.build();
+        r.cast(spell).commit();
+        let ability = r.state().stack[0].ability().unwrap();
+        let amounts = |ability: &ResolvedAbility| {
+            let dealt = collect_all_damage(r.state(), ability).unwrap().unwrap();
+            let amount = |target| {
+                dealt
+                    .recipient_amounts
+                    .iter()
+                    .find(|(t, _)| *t == target)
+                    .unwrap()
+                    .1
+            };
+            (
+                [P0, P1].map(|p| amount(TargetRef::Player(p))),
+                bears.map(|id| amount(TargetRef::Object(id))),
+            )
+        };
+        assert_eq!(amounts(ability), ([1, 2], [1, 2, 2]));
+        // "That player" is already P1, whoever is dealt the damage.
+        assert_eq!(amounts(&ability.scoped_to_player(P1)), ([2, 2], [2, 2, 2]));
     }
 
     #[test]

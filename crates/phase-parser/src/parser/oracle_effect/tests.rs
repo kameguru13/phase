@@ -8399,6 +8399,27 @@ fn effect_damage_compound_creature_planeswalker_they_control() {
     }
 }
 
+#[test]
+fn per_player_damage_keeps_the_count_and_both_audiences() {
+    let def = parse_effect_chain("For each player, ~ deals damage to that player and each creature that player controls equal to the number of creatures they control.", AbilityKind::Spell);
+    assert!(def.player_scope.is_none() && def.sub_ability.is_none());
+    assert!(matches!(*def.effect, Effect::DamageAll {
+        amount: QuantityExpr::Ref { qty: QuantityRef::ObjectCount { filter } },
+        target: TargetFilter::Typed(tf), player_filter: Some(PlayerFilter::All), ..
+    } if filter.uses_scoped_player_controller() && tf.controller.is_none() && tf.type_filters.contains(&TypeFilter::Creature)));
+    let parse = |text| parse_effect_chain(text, AbilityKind::Spell).effect;
+    assert!(matches!(*parse("For each opponent, ~ deals 3 damage to that player and each creature that player controls."), Effect::DamageAll { player_filter: Some(PlayerFilter::Opponent), .. }));
+    for bad in [
+        "For each player, ~ deals damage to that player and each creature that player controls.",
+        "For each opponent, ~ deals 3 damage to that player and each creature that player controls twice.",
+        "For each player, ~ deals damage to that player and each creature that player controls equal to the volume of their song.",
+        "For each player, ~ deals damage to that player and each creature that player controls equal to the number of creatures they control twice.",
+        "For each player, ~ deals damage to that player and each creature that player controls with flying equal to the number of creatures they control.",
+    ] {
+        assert!(matches!(*parse(bad), Effect::Unimplemented { .. }), "{bad}");
+    }
+}
+
 /// CR 120.1 + CR 120.3: Pyrohemia / Pestilence class — "each creature and
 /// each player" must emit a unified `DamageAll` carrying both the creature
 /// filter and `player_filter: Some(PlayerFilter::All)`. Previously the

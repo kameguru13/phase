@@ -92,13 +92,13 @@ pub(crate) fn parse_vote_block_ir(
     let visibility = voting.unwrap_or(VoteVisibility::Open);
     // CR 701.38b: a single noun phrase names a player or object pool.
     let (subject, choices) = match split_choices(choice_text) {
-        Some(choices) if choices.len() >= 2 => (VoteSubject::Named, choices),
+        Some(choices) => (VoteSubject::Named, choices),
         // Card-name / choice-name collision: a card named after its own vote
         // choices (Truth or Consequences → choices "truth or consequences")
         // has its choice list normalized to the self-reference `~`. Recover the
         // named choices from the body's vote-count references
         // ("the number of <x> votes" / "for each <y> vote").
-        _ if choice_text.trim() == "~" => {
+        None if choice_text.trim() == "~" => {
             let recovered = recover_choices_from_body(i);
             if recovered.len() >= 2 {
                 (VoteSubject::Named, recovered)
@@ -108,33 +108,39 @@ pub(crate) fn parse_vote_block_ir(
         }
         // CR 701.38b + CR 701.38c: player ballots have no named outcomes.
         // The entire remaining instruction is the post-vote continuation.
-        _ if all_consuming((
-            tag_no_case::<_, _, OracleError<'_>>("a "),
-            tag_no_case("player"),
-        ))
-        .parse(choice_text)
-        .is_ok() =>
-        {
+        None => {
+            let player_candidates = all_consuming(nom::sequence::terminated(
+                alt((
+                    value(
+                        PlayerFilter::All,
+                        tag_no_case::<_, _, OracleError<'_>>("a "),
+                    ),
+                    value(
+                        PlayerFilter::AllExcept {
+                            exclude: Box::new(PlayerFilter::Controller),
+                            relation: crate::types::ability::PlayerRelation::All,
+                        },
+                        tag_no_case("another "),
+                    ),
+                )),
+                tag_no_case("player"),
+            ))
+            .parse(choice_text);
+            let Ok((_, candidates)) = player_candidates else {
+                return parse_object_vote_block(
+                    i,
+                    choice_text,
+                    kind,
+                    starting_with,
+                    voter_scope,
+                    visibility,
+                )
+                .map(|vote| vote.with_source(text).with_context(ctx));
+            };
             if voting.is_none() || !voter_scope.is_vote() || i.is_empty() {
                 return None;
             }
-            (
-                VoteSubject::Players {
-                    candidates: PlayerFilter::All,
-                },
-                Vec::new(),
-            )
-        }
-        _ => {
-            return parse_object_vote_block(
-                i,
-                choice_text,
-                kind,
-                starting_with,
-                voter_scope,
-                visibility,
-            )
-            .map(|vote| vote.with_source(text).with_context(ctx))
+            (VoteSubject::Players { candidates }, Vec::new())
         }
     };
     // CR 701.38a: Will-of-the-council threshold votes. Shape:
@@ -1843,8 +1849,32 @@ mod tests {
     }
 
     #[test]
+    fn another_player_vote_scales_opponent_damage_and_draws_once() {
+        use crate::types::ability::{PlayerRelation, PlayerScope};
+        let def = parse_vote_block("Each player secretly votes for another player, then those votes are revealed. For each vote an opponent received, ~ deals 2 damage to that player and each creature that player controls. For each vote you received, draw a card.", AbilityKind::Spell).unwrap();
+        assert!(matches!(*def.effect, Effect::Vote {
+            subject: VoteSubject::Players { candidates: PlayerFilter::AllExcept { exclude, relation: PlayerRelation::All } }, ..
+        } if *exclude == PlayerFilter::Controller));
+        let damage = def.sub_ability.unwrap();
+        let received = |player| QuantityExpr::Ref {
+            qty: QuantityRef::VotesReceived { player },
+        };
+        assert!(damage.player_scope.is_none() && damage.repeat_for.is_none());
+        assert!(matches!(*damage.effect, Effect::DamageAll {
+            amount, player_filter: Some(PlayerFilter::Opponent), target: TargetFilter::Typed(tf), ..
+        } if amount == received(PlayerScope::ScopedPlayer).scaled_by(2) && tf.controller == Some(ControllerRef::Opponent)));
+        let draw = damage.sub_ability.unwrap();
+        assert!(draw.repeat_for.is_none());
+        assert!(
+            matches!(*draw.effect, Effect::Draw { count, target: TargetFilter::Controller }
+            if count == received(PlayerScope::Controller))
+        );
+        assert!(draw.sub_ability.is_none());
+    }
+
+    #[test]
     fn player_ballots_require_vote_wording_and_a_complete_candidate_phrase() {
-        for text in ["Each player chooses a player. Draw a card.", "Each player votes for a player or permanent. Draw a card.", "Each player secretly votes for another player, then those votes are revealed. Draw a card."] {
+        for text in ["Each player chooses a player. Draw a card.", "Each player votes for a player or permanent. Draw a card.", "Each player secretly votes for another player with a creature, then those votes are revealed. Draw a card."] {
             assert!(parse_vote_block(text, AbilityKind::Spell).is_none(), "{text}");
         }
     }

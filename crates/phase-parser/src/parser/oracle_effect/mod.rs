@@ -28456,6 +28456,86 @@ fn parse_damage_amount_and_recipients<'a>(
     Some((qty, recipients))
 }
 
+/// CR 608.2f: "For each <player | vote an opponent received>, ~ deals <amount> damage to that
+/// player and each <permanent> that player controls" is one damage event. "That player" in
+/// the amount is each recipient's own player. An amount or a recipient that isn't
+/// understood claims nothing.
+fn per_player_group_damage(text: &str, lower: &str, ctx: &ParseContext) -> Option<Effect> {
+    use super::oracle_quantity::{
+        parse_cda_quantity_with_context, parse_event_context_quantity_with_context,
+    };
+    let ((players, votes), body) = nom_on_lower(text, lower, |i| {
+        delimited(
+            tag("for each "),
+            alt((
+                map(parse_damage_player_scope, |scope| (scope, None)),
+                value(
+                    (
+                        PlayerFilter::Opponent,
+                        Some(QuantityExpr::Ref {
+                            qty: QuantityRef::VotesReceived {
+                                player: PlayerScope::ScopedPlayer,
+                            },
+                        }),
+                    ),
+                    (tag("vote "), tag("an opponent "), tag("received")),
+                ),
+            )),
+            (tag(", "), tag("~ "), tag("deals ")),
+        )
+        .parse(i)
+    })?;
+    let lower_body = body.to_lowercase();
+    let body = lower_body.trim_end_matches('.');
+    let audience = "that player and each ";
+    let ctx = &mut ctx.clone_player_antecedents();
+    let (amount, recipients) =
+        if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("damage to ").parse(body) {
+            let (_, (recipients, expr)) = nom_primitives::split_once_on(rest, " equal to ").ok()?;
+            let amount = ctx.with_player_scope(ControllerRef::ScopedPlayer, |ctx| {
+                parse_event_context_quantity_with_context(expr, ctx)
+                    .or_else(|| parse_cda_quantity_with_context(expr, ctx))
+            })?;
+            (amount, recipients)
+        } else {
+            parse_damage_amount_and_recipients(body, ctx)?
+        };
+    let (objects, _) = tag::<_, _, OracleError<'_>>(audience)
+        .parse(recipients)
+        .ok()?;
+    let (bare, _) = nom_primitives::scan_split_at_phrase(objects, |i| {
+        all_consuming(controller_phrase_among(&[
+            ControllerPhrase::THAT_PLAYER_CONTROLS,
+        ]))
+        .parse(i)
+    })?;
+    let target_text = format!("each {}", bare.trim_end());
+    let (mut target, rest) = parse_target_with_ctx(&target_text, ctx);
+    if !rest.is_empty() || !target_filter_names_a_type(&target) {
+        return None;
+    }
+    let controller = (players == PlayerFilter::Opponent).then_some(ControllerRef::Opponent);
+    apply_anaphoric_possessive(
+        &mut target,
+        PossessiveRelation::Controls,
+        controller.as_ref(),
+    );
+    let amount = if let Some(votes) = votes {
+        let QuantityExpr::Fixed { value } = amount else {
+            return None;
+        };
+        votes.scaled_by(value.try_into().ok()?)
+    } else {
+        amount
+    };
+    Some(Effect::DamageAll {
+        amount,
+        target,
+        player_filter: Some(players),
+        damage_source: None,
+    })
+}
+
 /// CR 608.2c: Split compound damage actions like "~ deals 3 damage to any target
 /// and you gain 3 life" into a primary DealDamage effect with a sub_ability chain
 /// for the remainder clause. Instructions within a single spell or ability are
@@ -60641,6 +60721,7 @@ fn parse_effect_chain_ir_body(
         // create …" is lowered as a quantity repeat and loses the opponent
         // scope that binds an anaphoric "they" in its unless-payment clause.
         let text_lower = text.to_lowercase();
+        let group_damage = per_player_group_damage(&text, &text_lower, ctx);
         let (early_player_scope, text) =
             if nom_primitives::scan_contains(&text_lower, "unless they ") {
                 lower::strip_prepositional_player_scope_subject(&text)
@@ -60678,7 +60759,7 @@ fn parse_effect_chain_ir_body(
             for_each_reference_target,
             repeat_for_difference,
             iterated_member_ref,
-        ) = if try_parse_proliferate_target(&text).is_some()
+        ) = if group_damage.is_some() || try_parse_proliferate_target(&text).is_some()
             || try_parse_for_each_counter_kind_adjust_target(&text).is_some()
             // CR 102.2 + CR 608.2c: "for each opponent, choose … that player
             // controls" is a per-opponent choice, not a repeat count; peeling
@@ -60859,7 +60940,8 @@ fn parse_effect_chain_ir_body(
             .or_else(|| pending_repeat_for.take().map(RepeatCount::sequential));
         let owner_relative_player_scope = chain_parent_target_owner_scope_for_chunk
             .zip(strip_owner_relative_each_other_player_subject(&text));
-        let player_target_fanout = if early_player_scope.is_none()
+        let player_target_fanout = if group_damage.is_none()
+            && early_player_scope.is_none()
             && owner_relative_player_scope.is_none()
         {
             match lower::probe_player_target_fanout(&text, ctx) {
@@ -60877,6 +60959,7 @@ fn parse_effect_chain_ir_body(
             owner_relative_player_scope,
             player_target_fanout.as_ref(),
         ) {
+            (None, None, None) if group_damage.is_some() => (None, text, false),
             (Some(scope), _, _) => (Some(scope), text, false),
             (None, Some((scope, stripped)), _) => (Some(scope), stripped.to_string(), true),
             (None, None, Some(fanout)) => (None, fanout.body(&text).to_string(), false),
@@ -62572,7 +62655,9 @@ fn parse_effect_chain_ir_body(
         // parser reports the window it actually lowers at the clause's head (see
         // `ParseContext::head_window`). Lifted onto the clause's `ClauseIr` below.
         ctx.head_window = HeadWindowProbe::Armed;
-        let (clause, repeat_for) = if let Some(fanout) = player_target_fanout {
+        let (clause, repeat_for) = if let Some(effect) = group_damage {
+            (parsed_clause(effect), None)
+        } else if let Some(fanout) = player_target_fanout {
             if let Some((clause, spec)) = fanout.lower(&text_no_qty, ctx, damage_context) {
                 multi_target = Some(spec);
                 (clause, None)
@@ -65739,13 +65824,13 @@ fn counts_a_finished_flip_run(clauses: &[ClauseIr]) -> bool {
 
 /// CR 706.4 + CR 705.2 + CR 701.7a + CR 122.6 + CR 614.1a: "For each
 /// even/odd/different result, <create a token | put N counters on X>" and "for
-/// each flip you win/lose, <draw a card | ~ deals N damage to you>" are ONE instruction for
-/// (N × matching results), so a replacement that modifies the whole batch
+/// each flip you win/lose | vote you received, <draw a card | ~ deals N damage to you>" are ONE
+/// instruction for (N × matching results), so a replacement that modifies the whole batch
 /// (Vorinclex's halving, Mystic Reflection's "the next time one or more
 /// creatures enter") applies once. Tokens, counters and damage are one event.
 /// CR 121.2 + CR 121.2a: draws are one instruction whose card draws are
 /// individual events: a replacement that refers to the number of cards drawn
-/// applies once to the instruction, before any single draw. A result iteration
+/// applies once to the instruction, before any single draw. A result or vote iteration
 /// binds no per-iteration referent (no iterated object or player), so the fold
 /// is safe whatever siblings follow it — unlike the general
 /// `try_fold_token_repeat_into_count`, which stays single-clause because its
@@ -65762,6 +65847,9 @@ fn try_fold_roll_result_repeat_into_count(effect: &mut Effect, qty: &QuantityExp
                 filter: _,
                 tally: _
             } | QuantityRef::CoinFlipCount { filter: _ }
+                | QuantityRef::VotesReceived {
+                    player: PlayerScope::Controller
+                }
         }
     ) {
         return false;

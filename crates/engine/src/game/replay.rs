@@ -45,9 +45,9 @@ use crate::types::replay::{
     CARD_IDENTITY_FORMAT_VERSION, CHOSEN_NUMBER_COUNT_FORMAT_VERSION,
     COMBAT_DAMAGE_WINDOW_FORMAT_VERSION, COPIED_CARD_DATA_FORMAT_VERSION,
     EQUIP_NUMBERING_FORMAT_VERSION, EXACT_TEAM_DEAL_VERSION, EXILE_CARD_COPY_FORMAT_VERSION,
-    EXPLORE_COMPLETION_FORMAT_VERSION, FACE_ONLY_COIN_FORMAT_VERSION, LIFE_AUCTION_FORMAT_VERSION,
-    OWNED_PRIORITY_PASS_FORMAT_VERSION, PLAYER_VOTE_FORMAT_VERSION, REPLAY_FORMAT_VERSION,
-    RESOLUTION_LOSS_TIMING_FORMAT_VERSION, SIMULTANEOUS_FLIP_FORMAT_VERSION,
+    EXPLORE_COMPLETION_FORMAT_VERSION, FACE_ONLY_COIN_FORMAT_VERSION, GROUP_DAMAGE_FORMAT_VERSION,
+    LIFE_AUCTION_FORMAT_VERSION, OWNED_PRIORITY_PASS_FORMAT_VERSION, PLAYER_VOTE_FORMAT_VERSION,
+    REPLAY_FORMAT_VERSION, RESOLUTION_LOSS_TIMING_FORMAT_VERSION, SIMULTANEOUS_FLIP_FORMAT_VERSION,
     SOLVED_TRIGGER_FORMAT_VERSION, STACK_EXIT_EXILE_FORMAT_VERSION,
     STICKER_SELECTION_FORMAT_VERSION, STORED_FACE_CLEANUP_FORMAT_VERSION,
     SUPPLEMENTARY_DECK_RESTART_FORMAT_VERSION, TARGET_LIFE_CHECK_FORMAT_VERSION,
@@ -468,6 +468,7 @@ impl ReplayPlayer {
                 .map(|entry| entry.id);
             let copies_to_cast_before = concedes_with_card_copies_to_cast(&state, &recorded.action);
             let exact_choice_before = concedes_at_an_exact_card_choice(&state, &recorded.action);
+            let groups = legacy_group_damage(self.log.format_version, &state);
             let vote_before = open_vote(&state);
             let stack_exit_before = StackExitReplayStep::capture(self.log.format_version, &state);
             let replay_action = |before: &mut GameState| {
@@ -501,6 +502,7 @@ impl ReplayPlayer {
                 });
             }
             reject_legacy_unrevealed_sheets(self.log.format_version, &state, recorded.seq)?;
+            reject_legacy_group_damage(groups, &state, &applied.events, recorded.seq)?;
             reject_incompatible_draw_order(self.log.format_version, &state, recorded.seq)?;
             if open_vote(&state) != vote_before {
                 reject_incompatible_vote_prompt(self.log.format_version, &state, recorded.seq)?;
@@ -621,6 +623,7 @@ impl ReplayPlayer {
                     TargetlessRerun::capture(self.log.format_version, &state);
                 let stack_exit_before =
                     StackExitReplayStep::capture(self.log.format_version, &state);
+                let groups = legacy_group_damage(self.log.format_version, &state);
                 let replay_boundary = |before: &mut GameState| {
                     resolve_all_ready_prefix(before, boundary.requester)
                         .ok()
@@ -637,6 +640,7 @@ impl ReplayPlayer {
                         })
                     })?;
                 reject_incompatible_vote_prompt(self.log.format_version, &state, recorded.seq)?;
+                reject_legacy_group_damage(groups, &state, &fast_forward.events, recorded.seq)?;
                 reject_incompatible_draw_order(self.log.format_version, &state, recorded.seq)?;
                 reject_pre_exile_card_copy_recording(
                     self.log.format_version,
@@ -719,6 +723,116 @@ fn open_vote(state: &GameState) -> Option<ObjectId> {
     };
     let resolving = state.resolving_stack_entry.as_ref();
     Some(resolving.map_or(source_id, |entry| entry.id))
+}
+
+/// CR 608.2f: what can deal group damage with an amount for each player in the next step. Older
+/// formats damaged only the players, one at a time.
+#[derive(Default)]
+struct LegacyGroupDamage {
+    /// Stack entries, by their own instructions: a saved one may have the older ones. A spell
+    /// that left the stack can still be copied as it last existed there (CR 608.2h).
+    entries: Vec<ObjectId>,
+    /// Cards the step may cast and resolve. A copy that is cast (CR 707.12) has the id of its
+    /// card.
+    cards: HashSet<CardId>,
+}
+
+/// Read before the step, since a caster who loses takes their cards along. A resolution that
+/// deals 0 damage to everyone is refused too, although the game may have gone on in the same way.
+fn legacy_group_damage(version: Option<u32>, state: &GameState) -> LegacyGroupDamage {
+    use super::effects::deal_damage::{
+        damage_amount_uses_affected_player, damage_uses_affected_player,
+    };
+
+    if version.is_none_or(|v| v >= GROUP_DAMAGE_FORMAT_VERSION) {
+        return LegacyGroupDamage::default();
+    }
+    LegacyGroupDamage {
+        entries: state
+            .stack
+            .iter()
+            .chain(
+                state
+                    .departed_stack_spells
+                    .values()
+                    .flat_map(|spells| spells.values())
+                    .map(|spell| &spell.entry),
+            )
+            .filter(|entry| {
+                // A later instruction can be the one that deals it: Mob Verdict votes first.
+                std::iter::successors(entry.ability(), |ability| ability.sub_ability.as_deref())
+                    .any(damage_uses_affected_player)
+            })
+            .map(|entry| entry.id)
+            .collect(),
+        cards: state
+            .objects
+            .values()
+            .filter(|object| {
+                object
+                    .abilities
+                    .iter()
+                    .filter(|ability| ability.kind == AbilityKind::Spell)
+                    .flat_map(|ability| {
+                        std::iter::successors(Some(ability), |ability| {
+                            ability.sub_ability.as_deref()
+                        })
+                    })
+                    .any(|ability| {
+                        ability.player_scope.is_none()
+                            && damage_amount_uses_affected_player(&ability.effect)
+                    })
+            })
+            .map(|object| object.card_id)
+            .collect(),
+    }
+}
+
+fn reject_legacy_group_damage(
+    LegacyGroupDamage { mut entries, cards }: LegacyGroupDamage,
+    state: &GameState,
+    events: &[GameEvent],
+    index: u32,
+) -> Result<(), ReplayError> {
+    if entries.is_empty() && cards.is_empty() {
+        return Ok(());
+    }
+    let resolved = events.iter().any(|event| match event {
+        GameEvent::SpellCast {
+            object_id, card_id, ..
+        } if cards.contains(card_id) => {
+            entries.push(*object_id);
+            false
+        }
+        // CR 707.10: a copy made in this step can also resolve in it.
+        GameEvent::SpellCopied {
+            object_id,
+            original_id,
+            ..
+        } if entries.contains(original_id) => {
+            entries.push(*object_id);
+            false
+        }
+        GameEvent::StackResolved {
+            object_id,
+            outcome: StackResolutionOutcome::Resolved,
+        } => entries.contains(object_id),
+        _ => false,
+    });
+    let paused = state
+        .resolving_stack_entry
+        .as_ref()
+        .is_some_and(|entry| entries.contains(&entry.id));
+    if paused || resolved {
+        return Err(ReplayError::Desync {
+            index,
+            message: format!(
+                "recording predates replay format version {GROUP_DAMAGE_FORMAT_VERSION}: one \
+                 damage event for each player and their creatures"
+            ),
+        });
+    }
+    Ok(())
 }
 
 /// CR 608.2h: earlier formats read each count as that player drew. The counts are
@@ -5126,6 +5240,281 @@ mod tests {
     }
 
     #[test]
+    fn group_damage_replay_stops_only_at_changed_resolutions() {
+        use crate::game::object_reads::Reader;
+        for (name, oracle, damage) in [
+            ("Incite Rebellion", INCITE, 1),
+            ("Steam Blast", STEAM_BLAST, 2),
+        ] {
+            let mut s = GameScenario::new();
+            s.at_phase(Phase::PreCombatMain);
+            let id = s
+                .add_spell_to_hand_from_oracle(PlayerId(0), name, false, oracle)
+                .id();
+            let creature = s.add_creature(PlayerId(1), "Ancient Brontodon", 9, 9).id();
+            let mut runner = s.build();
+            runner.cast(id).commit();
+            for (initial, mut log) in resolution_step_recordings(&runner) {
+                let current = replay_at(&initial, &log, GROUP_DAMAGE_FORMAT_VERSION).unwrap();
+                assert!(current.stack.is_empty());
+                assert_eq!(
+                    current.objects[&creature].damage_marked(Reader::Outside),
+                    damage
+                );
+                log.format_version = Some(GROUP_DAMAGE_FORMAT_VERSION - 1);
+                let mut old = player_from(&initial, log);
+                if damage == 1 {
+                    assert_refused_at_version(&mut old, GROUP_DAMAGE_FORMAT_VERSION);
+                } else {
+                    assert_eq!(old.seek(1).unwrap(), &current);
+                }
+            }
+        }
+    }
+
+    const STEAM_BLAST: &str = "Steam Blast deals 2 damage to each creature and each player.";
+
+    fn group_damage_scenario(name: &str, oracle: &str, pauses: bool) -> (GameScenario, ObjectId) {
+        const FURNACE: &str = "If a source would deal damage to a permanent or player, it deals double that damage to that permanent or player instead.";
+        const TORBRAN: &str = "If a red source you control would deal damage to an opponent or a permanent an opponent controls, it deals that much damage plus 2 instead.";
+        let mut s = GameScenario::new();
+        s.at_phase(Phase::PreCombatMain);
+        let spell = s
+            .add_spell_to_hand_from_oracle(PlayerId(0), name, false, oracle)
+            .with_color(vec![crate::types::mana::ManaColor::Red])
+            .id();
+        if pauses {
+            s.add_enchantment_from_oracle(PlayerId(0), "Furnace of Rath", FURNACE);
+            s.add_creature_from_oracle(PlayerId(0), "Torbran, Thane of Red Fell", 2, 4, TORBRAN);
+        }
+        for player in [0, 1].map(PlayerId) {
+            s.with_life(player, 1);
+            s.add_creature(player, "Savannah Lions", 2, 1);
+        }
+        (s, spell)
+    }
+
+    fn auto_pass_both(runner: &mut GameRunner) -> &GameState {
+        for player in [PlayerId(1), PlayerId(0)] {
+            crate::game::engine::select_priority_passing_mode(
+                runner.state_mut(),
+                player,
+                PriorityPassingMode::AutoPass,
+            )
+            .unwrap();
+        }
+        runner.state()
+    }
+
+    #[test]
+    fn legacy_group_damage_is_refused_when_cast_and_resolved_in_one_step() {
+        for (name, oracle, pauses, refused) in [
+            ("Incite Rebellion", INCITE, false, true),
+            ("Incite Rebellion", INCITE, true, true),
+            ("Steam Blast", STEAM_BLAST, false, false),
+        ] {
+            let (s, spell) = group_damage_scenario(name, oracle, pauses);
+            let mut runner = s.build();
+            let before = auto_pass_both(&mut runner);
+            assert_eq!(before.objects[&spell].zone, Zone::Hand);
+            let cast = GameAction::CastSpell {
+                object_id: spell,
+                card_id: before.objects[&spell].card_id,
+                targets: vec![],
+                payment_mode: CastPaymentMode::Auto,
+            };
+            let (live, mut log) = record_steps(before, &[(PlayerId(0), cast)]);
+            if pauses {
+                assert!(matches!(
+                    live.waiting_for,
+                    WaitingFor::ReplacementChoice { .. }
+                ));
+                assert_eq!(live.resolving_stack_entry.as_ref().unwrap().id, spell);
+            } else {
+                assert!(live.stack.is_empty());
+                assert!(live.game_end.is_some());
+            }
+            assert_eq!(
+                replay_at(before, &log, REPLAY_FORMAT_VERSION).unwrap(),
+                live
+            );
+            log.format_version = Some(GROUP_DAMAGE_FORMAT_VERSION - 1);
+            let mut older = player_from(before, log);
+            if refused {
+                assert_refused_at_version(&mut older, GROUP_DAMAGE_FORMAT_VERSION);
+            } else {
+                assert_eq!(older.seek(1).unwrap(), &live);
+            }
+        }
+    }
+
+    #[test]
+    fn legacy_group_damage_in_hand_does_not_block_a_priority_pass() {
+        let (s, spell) = group_damage_scenario("Incite Rebellion", INCITE, false);
+        let runner = s.build();
+        let before = runner.state();
+        let (live, log) = record_steps(before, &[next_priority_pass(before).unwrap()]);
+        assert_eq!(live.objects[&spell].zone, Zone::Hand);
+        assert_eq!(
+            replay_at(before, &log, GROUP_DAMAGE_FORMAT_VERSION - 1).unwrap(),
+            live
+        );
+    }
+
+    /// CR 707.12: choosing the card for Mizzix's Mastery casts a copy of it, which both players
+    /// passing automatically resolve in the same step.
+    #[test]
+    fn legacy_group_damage_is_refused_when_a_copied_card_is_cast_and_resolved_in_one_step() {
+        let db = shared_card_db();
+        for (name, pauses) in [
+            ("Incite Rebellion", false),
+            ("Incite Rebellion", true),
+            ("Steam Blast", false),
+        ] {
+            let (mut s, _) = group_damage_scenario("Steam Blast", STEAM_BLAST, pauses);
+            for _ in 0..4 {
+                s.add_real_card(PlayerId(0), "Mountain", Zone::Battlefield, db);
+            }
+            let card = s.add_real_card(PlayerId(0), name, Zone::Graveyard, db);
+            let mastery = s.add_real_card(PlayerId(0), "Mizzix's Mastery", Zone::Hand, db);
+            let mut runner = s.build();
+            runner.cast(mastery).target_object(card).commit();
+            runner.resolve_top();
+            let before = auto_pass_both(&mut runner);
+            assert!(matches!(
+                &before.waiting_for,
+                WaitingFor::ChooseFromZoneChoice { cards, .. } if cards == &[card]
+            ));
+            let choose = GameAction::SelectCards { cards: vec![card] };
+            let (live, log) = record_steps(before, &[(PlayerId(0), choose)]);
+            if pauses {
+                assert!(matches!(
+                    live.waiting_for,
+                    WaitingFor::ReplacementChoice { .. }
+                ));
+                assert_ne!(live.resolving_stack_entry.as_ref().unwrap().id, card);
+            } else {
+                assert!(live.game_end.is_some());
+            }
+            assert_eq!(
+                replay_at(before, &log, REPLAY_FORMAT_VERSION).unwrap(),
+                live
+            );
+            let older = replay_at(before, &log, GROUP_DAMAGE_FORMAT_VERSION - 1);
+            if name == "Incite Rebellion" {
+                assert!(matches!(older, Err(ReplayError::Desync { index: 0, .. })));
+            } else {
+                assert_eq!(older.unwrap(), live);
+            }
+        }
+    }
+
+    /// CR 608.2h: Hesitation counters the spell first, and Swarm Intelligence copies it as it last
+    /// existed on the stack. The step that accepts the copy also resolves it.
+    #[test]
+    fn legacy_group_damage_is_refused_when_a_copy_of_a_countered_spell_deals_it() {
+        let db = shared_card_db();
+        for (name, oracle) in [("Incite Rebellion", INCITE), ("Steam Blast", STEAM_BLAST)] {
+            let (mut s, spell) = group_damage_scenario(name, oracle, false);
+            s.add_real_card(PlayerId(0), "Swarm Intelligence", Zone::Battlefield, db);
+            s.add_real_card(PlayerId(1), "Hesitation", Zone::Battlefield, db);
+            let mut runner = s.build();
+            runner.cast(spell).commit();
+            runner.resolve_top();
+            assert_eq!(runner.state().objects[&spell].zone, Zone::Graveyard);
+            runner.resolve_top();
+            let before = auto_pass_both(&mut runner);
+            assert!(matches!(
+                before.waiting_for,
+                WaitingFor::OptionalEffectChoice { .. }
+            ));
+            let accept = GameAction::DecideOptionalEffect { accept: true };
+            let (live, log) = record_steps(before, &[(PlayerId(0), accept)]);
+            assert!(live.game_end.is_some());
+            assert_eq!(
+                replay_at(before, &log, REPLAY_FORMAT_VERSION).unwrap(),
+                live
+            );
+            let older = replay_at(before, &log, GROUP_DAMAGE_FORMAT_VERSION - 1);
+            if name == "Incite Rebellion" {
+                assert!(matches!(older, Err(ReplayError::Desync { index: 0, .. })));
+            } else {
+                assert_eq!(older.unwrap(), live);
+            }
+        }
+    }
+
+    /// CR 608.2f: a spell saved on the stack keeps the instructions of the older engine, even when
+    /// its card has the new ones, so its recording still replays.
+    #[test]
+    fn legacy_group_damage_replays_a_saved_spell_with_older_instructions() {
+        let (s, spell) = group_damage_scenario("Incite Rebellion", INCITE, false);
+        let mut runner = s.build();
+        runner.cast(spell).commit();
+        let ability = runner.state_mut().stack[0].ability_mut().unwrap();
+        let Effect::DamageAll { amount, .. } = &ability.effect else {
+            panic!("{:?}", ability.effect)
+        };
+        ability.effect = Effect::DealDamage {
+            amount: amount.clone(),
+            target: TargetFilter::ScopedPlayer,
+            damage_source: None,
+            excess: None,
+        };
+        ability.player_scope = Some(crate::types::ability::PlayerFilter::All);
+        for (initial, log) in resolution_step_recordings(&runner) {
+            let current = replay_at(&initial, &log, GROUP_DAMAGE_FORMAT_VERSION).unwrap();
+            assert!(current.players.iter().all(|player| player.life == 0));
+            let older = replay_at(&initial, &log, GROUP_DAMAGE_FORMAT_VERSION - 1);
+            assert_eq!(older.unwrap(), current);
+        }
+    }
+
+    /// P0 copies their own Incite Rebellion with Twincast. Both players pass automatically, so one
+    /// step makes the copy and resolves it, or stops in it at the order of two replacements.
+    #[test]
+    fn legacy_group_damage_is_refused_when_only_a_new_copy_deals_it() {
+        for pauses in [false, true] {
+            let (mut s, spell) = group_damage_scenario("Incite Rebellion", INCITE, pauses);
+            let twincast = s
+                .add_spell_to_hand_from_oracle(PlayerId(0), "Twincast", true, TWINCAST)
+                .id();
+            let mut runner = s.build();
+            runner.cast(spell).commit();
+            runner.cast(twincast).target_object(spell).commit();
+            let before = auto_pass_both(&mut runner);
+            let (live, log) = record_steps(before, &[next_priority_pass(before).unwrap()]);
+            assert!(live.stack.iter().any(|entry| entry.id == spell));
+            assert_eq!(live.game_end.is_some(), !pauses);
+            assert_eq!(
+                matches!(live.waiting_for, WaitingFor::ReplacementChoice { .. }),
+                pauses
+            );
+            let current = replay_at(before, &log, GROUP_DAMAGE_FORMAT_VERSION);
+            assert_eq!(current.unwrap(), live);
+            let older = replay_at(before, &log, GROUP_DAMAGE_FORMAT_VERSION - 1);
+            assert!(matches!(older, Err(ReplayError::Desync { index: 0, .. })));
+        }
+    }
+
+    #[test]
+    fn verdict_replay_stops_at_the_first_ballot_in_older_formats() {
+        let mut s = GameScenario::new();
+        s.at_phase(Phase::PreCombatMain);
+        let id = s.add_spell_to_hand_from_oracle(PlayerId(0),"Mob Verdict",false,"Secret council — Each player secretly votes for another player, then those votes are revealed. For each vote an opponent received, Mob Verdict deals 2 damage to that player and each creature that player controls. For each vote you received, draw a card.").id();
+        let mut runner = s.build();
+        runner.cast(id).commit();
+        for (initial, mut log) in resolution_step_recordings(&runner) {
+            let current = replay_at(&initial, &log, GROUP_DAMAGE_FORMAT_VERSION).unwrap();
+            assert!(
+                matches!(current.waiting_for, WaitingFor::VoteChoice {player:PlayerId(0), withdrawn_candidates,..} if withdrawn_candidates == [0])
+            );
+            log.format_version = Some(GROUP_DAMAGE_FORMAT_VERSION - 1);
+            assert_refused_at_version(&mut player_from(&initial, log), GROUP_DAMAGE_FORMAT_VERSION);
+        }
+    }
+
+    #[test]
     fn player_vote_is_a_replay_boundary_on_pass_and_resolve_all() {
         let mut scenario = GameScenario::new();
         scenario.at_phase(Phase::PreCombatMain);
@@ -5133,7 +5522,7 @@ mod tests {
         let mut runner = scenario.build();
         runner.cast(id).commit();
         runner.pass_both_players();
-        for (initial, mut log) in vote_prompt_recordings(&runner) {
+        for (initial, mut log) in resolution_step_recordings(&runner) {
             let mut current = player_from(&initial, log.clone());
             assert!(matches!(
                 current.seek(1).unwrap().waiting_for,
@@ -5147,6 +5536,9 @@ mod tests {
         }
     }
 
+    const INCITE: &str = "For each player, Incite Rebellion deals damage to that player and each creature that player controls equal to the number of creatures they control.";
+    const TWINCAST: &str =
+        "Copy target instant or sorcery spell. You may choose new targets for the copy.";
     const LEYLINE: &str = "If this card is in your opening hand, you may begin the game with it on the battlefield.\nYou may cast spells as though they had flash.";
     const TRUTH: &str = "Secret council — Each player secretly votes for truth or consequences, then those votes are revealed. You draw cards equal to the number of truth votes. Then choose an opponent at random. Truth or Consequences deals 3 damage to that player for each consequences vote.";
 
@@ -5164,7 +5556,7 @@ mod tests {
                 runner.act(GameAction::PassPriority).unwrap();
             }
             runner.cast(spell).commit();
-            for (initial, mut log) in vote_prompt_recordings(&runner) {
+            for (initial, mut log) in resolution_step_recordings(&runner) {
                 let mut current = player_from(&initial, log.clone());
                 let prompt = current.seek(1).unwrap();
                 assert!(matches!(
@@ -5549,8 +5941,6 @@ mod tests {
     /// ballot of the copy's vote opens the vote of P1's own spell, which used to start with P1.
     #[test]
     fn legacy_secret_vote_is_refused_when_it_opens_as_another_ends() {
-        const TWINCAST: &str =
-            "Copy target instant or sorcery spell. You may choose new targets for the copy.";
         let (copier, caster) = (PlayerId(0), PlayerId(1));
         let mut scenario = GameScenario::new();
         scenario.at_phase(Phase::PreCombatMain);
@@ -5598,7 +5988,7 @@ mod tests {
         assert!(matches!(older, Err(ReplayError::Desync { index: 0, .. })));
     }
 
-    fn vote_prompt_recordings(runner: &GameRunner) -> [(GameState, ReplayLog); 2] {
+    fn resolution_step_recordings(runner: &GameRunner) -> [(GameState, ReplayLog); 2] {
         let initial = runner.state();
         let mut pass = ReplayLog::new(two_player_header(5));
         let (actor, action) = next_priority_pass(initial).unwrap();

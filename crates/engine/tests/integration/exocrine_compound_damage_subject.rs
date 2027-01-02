@@ -121,6 +121,141 @@ fn life(runner: &GameRunner, player: engine::types::player::PlayerId) -> i32 {
         .life
 }
 
+fn incite(s: &mut GameScenario) -> ObjectId {
+    s.add_spell_to_hand_from_oracle(P0,"Incite Rebellion",false,"For each player, Incite Rebellion deals damage to that player and each creature that player controls equal to the number of creatures they control.")
+        .with_color(vec![engine::types::mana::ManaColor::Red]).id()
+}
+
+// CR 608.2f: use the current controller and the pre-damage counts.
+#[test]
+fn incite_counts_the_stolen_creature_and_spares_an_empty_board() {
+    let mut s = GameScenario::new_n_player(3, 42);
+    s.at_phase(Phase::PreCombatMain);
+    let spell = incite(&mut s);
+    let theft = s.add_spell_to_hand_from_oracle(P0,"Act of Treason",false,"Gain control of target creature until end of turn. Untap that creature. It gains haste until end of turn. (It can attack and {T} as soon as it comes under your control.)").id();
+    let lion = s.add_creature(P0, "Savannah Lions", 2, 1).id();
+    let stolen = s.add_creature(P1, "Ancient Brontodon", 9, 9).id();
+    let bear = s.add_creature(P1, "Grizzly Bears", 2, 2).id();
+    let mut r = s.build();
+    r.cast(theft).target_object(stolen).resolve();
+    assert_eq!(r.state().objects[&stolen].controller, P0);
+    let out = r.cast(spell).resolve();
+    out.assert_life_delta(P0, -2);
+    out.assert_life_delta(P1, -1);
+    out.assert_life_delta(engine::types::player::PlayerId(2), 0);
+    out.assert_zone(&[lion], engine::types::zones::Zone::Graveyard);
+    assert_eq!(marked(&r, stolen), 2);
+    assert_eq!(marked(&r, bear), 1);
+    crate::support::assert_complete(r.state());
+}
+
+// CR 104.4a: both players lose together.
+#[test]
+fn incite_lethal_to_every_player_is_a_draw() {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let spell = incite(&mut s);
+    for p in [P0, P1] {
+        s.with_life(p, 1);
+        s.add_creature(p, "Savannah Lions", 2, 1);
+    }
+    let mut r = s.build();
+    r.cast(spell).resolve();
+    assert_eq!([r.life(P0), r.life(P1)], [0, 0]);
+    assert!(matches!(
+        r.state().waiting_for,
+        WaitingFor::GameOver { winner: None }
+    ));
+}
+
+// CR 615.8: a next-time shield covers every recipient in one event.
+#[test]
+fn pilgrim_prevents_the_whole_rebellion() {
+    use engine::types::game_state::CastPaymentMode;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let spell = incite(&mut s);
+    let pilgrim = s.add_creature(P0,"Pilgrim of Justice",1,3).from_oracle_text_with_keywords(&["Protection"],"Protection from red\n{W}, Sacrifice this creature: The next time a red source of your choice would deal damage this turn, prevent that damage.").id();
+    s.with_mana_pool(
+        P0,
+        vec![ManaUnit::new(ManaType::White, ObjectId(0), false, vec![])],
+    );
+    let bears = [P0, P1].map(|p| s.add_creature(p, "Grizzly Bears", 2, 2).id());
+    let mut r = s.build();
+    r.cast(spell).commit();
+    r.act(GameAction::ActivateAbility {
+        source_id: pilgrim,
+        ability_index: 0,
+        payment_mode: CastPaymentMode::Auto,
+    })
+    .unwrap();
+    crate::support::pass_until_prompt(&mut r);
+    assert!(
+        matches!(&r.state().waiting_for, WaitingFor::DamageSourceChoice {player:P0,options,..} if options.contains(&spell))
+    );
+    r.act(GameAction::ChooseDamageSource { source: spell })
+        .unwrap();
+    let events = crate::support::advance_until_stack_empty_and_collect_events(&mut r);
+    let prevented: u32 = events
+        .iter()
+        .filter_map(|event| {
+            if let engine::types::events::GameEvent::DamagePrevented { amount, .. } = event {
+                Some(*amount)
+            } else {
+                None
+            }
+        })
+        .sum();
+    assert_eq!(prevented, 4);
+    assert_eq!([r.life(P0), r.life(P1)], [20, 20]);
+    assert_eq!(bears.map(|id| marked(&r, id)), [0, 0]);
+    crate::support::assert_complete(r.state());
+}
+
+#[test]
+fn incite_refreshes_in_hand_but_keeps_saved_stack_instructions() {
+    use crate::support::{assert_complete, restore, save, shared_card_db};
+    use engine::game::scenario_db::GameScenarioDbExt;
+    use engine::types::ability::{Effect, PlayerFilter, TargetFilter};
+    use engine::types::zones::Zone;
+    let db = shared_card_db().unwrap();
+    for on_stack in [false, true] {
+        let mut s = GameScenario::new();
+        s.at_phase(Phase::PreCombatMain);
+        s.with_mana_pool(P0, red_pool(6));
+        let spell = s.add_real_card(P0, "Incite Rebellion", Zone::Hand, db);
+        let bear = s.add_creature(P1, "Grizzly Bears", 2, 2).id();
+        let mut r = s.build();
+        // Reproduce the old printed instructions before casting and saving.
+        let obj = r.state_mut().objects.get_mut(&spell).unwrap();
+        let def = &mut std::sync::Arc::make_mut(&mut obj.base_abilities)[0];
+        let Effect::DamageAll { amount, .. } = def.effect.as_ref() else {
+            panic!("missing group damage")
+        };
+        *def.effect = Effect::DealDamage {
+            amount: amount.clone(),
+            target: TargetFilter::ScopedPlayer,
+            damage_source: None,
+            excess: None,
+        };
+        def.player_scope = Some(PlayerFilter::All);
+        obj.abilities = obj.base_abilities.clone();
+        if on_stack {
+            r.cast(spell).commit();
+        }
+        let mut state = restore(&save(&r)).unwrap();
+        engine::game::rehydrate_game_from_card_db(&mut state, db);
+        let mut r = GameRunner::from_state(state);
+        if !on_stack {
+            r.cast(spell).commit();
+        }
+        r.resolve_top();
+        assert_eq!(r.life(P1), 19);
+        assert_eq!(marked(&r, bear), u32::from(!on_stack));
+        assert_complete(r.state());
+    }
+}
+
 /// R1 — the reported defect, end to end.
 ///
 /// Exocrine's ETB deals X damage to each player AND each other creature. At HEAD

@@ -151,7 +151,13 @@ use crate::game::deck_loading::{AcceptedLimitedRegistration, DeckList};
 /// voters changed. Version 25 also goes on with a resolution when the player
 /// choosing an exact number of cards to move leaves the game (CR 800.4a); earlier
 /// recordings stop at that concession.
-pub const REPLAY_FORMAT_VERSION: u32 = PLAYER_VOTE_FORMAT_VERSION;
+/// Version 26 deals "that player and each creature that player controls" their
+/// damage at once (Incite Rebellion) and lets Mob Verdict resolve; earlier
+/// recordings stop where either does.
+pub const REPLAY_FORMAT_VERSION: u32 = GROUP_DAMAGE_FORMAT_VERSION;
+
+/// First format version in which an amount for each player also damages that player's creatures.
+pub const GROUP_DAMAGE_FORMAT_VERSION: u32 = 26;
 
 /// First format version with player votes and with teammates ordering their draws.
 pub const PLAYER_VOTE_FORMAT_VERSION: u32 = 25;

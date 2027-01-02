@@ -1,10 +1,13 @@
 use crate::support::{
-    assert_complete, draw_order, draws, pass_until_prompt, pick_drawer, restore, save,
+    assert_complete, assert_damage_dealt, assert_no_damage_to, draw_order, draws,
+    pass_until_prompt, pick_drawer, restore, save,
 };
 use engine::game::combat::AttackTarget;
 use engine::game::engine::apply;
+use engine::game::object_reads::Reader;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::game::visibility::filter_state_for_viewer;
+use engine::types::ability::TargetRef;
 use engine::types::actions::GameAction;
 use engine::types::events::GameEvent;
 use engine::types::format::FormatConfig;
@@ -741,6 +744,280 @@ fn a_damaged_save_of_an_open_vote_is_refused() {
             refused(&|vote| assert!(vote[list].as_array_mut().unwrap().pop().is_some()));
         }
     }
+}
+
+fn verdict(s: &mut GameScenario) -> ObjectId {
+    s.add_spell_to_hand_from_oracle(P0, "Mob Verdict", false, "Secret council — Each player secretly votes for another player, then those votes are revealed. For each vote an opponent received, Mob Verdict deals 2 damage to that player and each creature that player controls. For each vote you received, draw a card.")
+        .with_color(vec![engine::types::mana::ManaColor::Red]).id()
+}
+
+fn start_verdict(mut s: GameScenario) -> (GameRunner, ObjectId) {
+    let spell = verdict(&mut s);
+    let mut r = s.build();
+    r.cast(spell).commit();
+    r.resolve_top();
+    (r, spell)
+}
+
+// CR 701.38a: the available choices change with the voter.
+#[test]
+fn verdict_excludes_self_and_pays_each_recipient_after_restore() {
+    let mut s = board(4);
+    let creatures = [P0, P1, P2, P3].map(|p| s.add_creature(p, "Ancient Brontodon", 9, 9).id());
+    let (mut r, spell) = start_verdict(s);
+    for (p, index) in [(P0, 1), (P1, 2), (P2, 1), (P3, 0)] {
+        let WaitingFor::VoteChoice {
+            player,
+            withdrawn_candidates,
+            ..
+        } = &r.state().waiting_for
+        else {
+            panic!("missing ballot")
+        };
+        assert_eq!(*player, p);
+        let own = u32::from(p.0);
+        assert_eq!(withdrawn_candidates.as_slice(), &[own]);
+        assert_eq!(legal(&r), (0..4).filter(|i| *i != own).collect::<Vec<_>>());
+        assert!(r
+            .act(GameAction::SubmitVoteCandidate {
+                candidate_index: own
+            })
+            .is_err());
+        let events = vote(&mut r, p, index);
+        if p == P1 {
+            r = GameRunner::from_state(restore(&save(&r)).unwrap());
+        }
+        if p != P3 {
+            assert!(ballots(&events).is_empty());
+            continue;
+        }
+        assert_reveal(
+            &events,
+            &[
+                ("Player 1", 1),
+                ("Player 2", 2),
+                ("Player 3", 1),
+                ("Player 4", 0),
+            ],
+        );
+        assert_eq!(draws(&events), [P0]);
+        for (i, p, amount) in [(1, P1, 4), (2, P2, 2)] {
+            assert_damage_dealt(&events, spell, TargetRef::Player(p), amount, false);
+            assert_damage_dealt(
+                &events,
+                spell,
+                TargetRef::Object(creatures[i]),
+                amount,
+                false,
+            );
+        }
+        // CR 120.8: no hit at all for the unvoted player.
+        for (i, p) in [(0, P0), (3, P3)] {
+            assert_no_damage_to(&events, TargetRef::Player(p));
+            assert_no_damage_to(&events, TargetRef::Object(creatures[i]));
+        }
+    }
+    assert_eq!([P0, P1, P2, P3].map(|p| r.life(p)), [20, 16, 18, 20]);
+    assert_eq!(
+        creatures.map(|id| r.state().objects[&id].damage_marked(Reader::Outside)),
+        [0, 4, 2, 0]
+    );
+    assert_eq!(r.state().players[0].hand.len(), 3);
+    assert_complete(r.state());
+}
+
+// CR 603.2c: the creature takes one hit and triggers once.
+#[test]
+fn verdict_two_votes_trigger_one_four_damage_return() {
+    let mut s = board(3);
+    let swine = s
+        .add_creature_from_oracle(
+            P1,
+            "Coalhauler Swine",
+            4,
+            4,
+            "Whenever this creature is dealt damage, it deals that much damage to each player.",
+        )
+        .id();
+    let (mut r, spell) = start_verdict(s);
+    vote(&mut r, P0, 1);
+    vote(&mut r, P1, 0);
+    let events = vote(&mut r, P2, 1);
+    assert_damage_dealt(&events, spell, TargetRef::Object(swine), 4, false);
+    assert_eq!(r.state().stack.len(), 1);
+    assert_eq!(r.state().stack[0].source_id, swine);
+    assert_eq!(r.life(P1), 16);
+    pass_until_prompt(&mut r);
+    assert_eq!([P0, P1, P2].map(|p| r.life(p)), [16, 12, 16]);
+    assert_complete(r.state());
+}
+
+// CR 121.2a: the draws for both votes are one instruction, which Alms Collector replaces.
+#[test]
+fn verdict_draws_for_all_votes_with_one_instruction() {
+    let mut s = board(3);
+    s.add_creature_from_oracle(P1, "Alms Collector", 3, 4, "Flash\nIf an opponent would draw two or more cards, instead you and that player each draw a card.");
+    let (mut r, _) = start_verdict(s);
+    vote(&mut r, P0, 1);
+    vote(&mut r, P1, 0);
+    let mut drawers = draws(&vote(&mut r, P2, 0));
+    drawers.sort();
+    assert_eq!(drawers, [P0, P1]);
+    assert_complete(r.state());
+}
+
+// CR 616.1: order replacements for each affected recipient before the draw.
+#[test]
+fn verdict_restores_replacement_choices_and_finishes_the_draw() {
+    let mut s = board(4);
+    s.add_enchantment_from_oracle(P0,"Furnace of Rath","If a source would deal damage to a permanent or player, it deals double that damage to that permanent or player instead.");
+    s.add_creature_from_oracle(P0,"Torbran, Thane of Red Fell",2,4,"If a red source you control would deal damage to an opponent or a permanent an opponent controls, it deals that much damage plus 2 instead.");
+    let creature = s.add_creature(P1, "Ancient Brontodon", 9, 9).id();
+    let (mut r, _) = start_verdict(s);
+    for (p, index) in [(P0, 1), (P1, 2), (P2, 0), (P3, 0)] {
+        vote(&mut r, p, index);
+    }
+    let mut r = GameRunner::from_state(restore(&save(&r)).unwrap());
+    for p in [P1, P1, P2] {
+        let WaitingFor::ReplacementChoice {
+            player, candidates, ..
+        } = &r.state().waiting_for
+        else {
+            panic!("expected replacement order for {p:?}")
+        };
+        assert_eq!(*player, p);
+        assert_eq!(candidates.len(), 2);
+        assert_eq!(r.state().players[0].hand.len(), 2);
+        let first = if p == P1 {
+            "Furnace of Rath"
+        } else {
+            "Torbran, Thane of Red Fell"
+        };
+        let index = candidates
+            .iter()
+            .position(|c| c.source_name == first)
+            .unwrap();
+        r.act(GameAction::ChooseReplacement { index }).unwrap();
+    }
+    assert_eq!([P1, P2, P3].map(|p| r.life(p)), [14, 12, 20]);
+    assert_eq!(
+        r.state().objects[&creature].damage_marked(Reader::Outside),
+        6
+    );
+    assert_eq!(r.state().players[0].hand.len(), 4);
+    assert_complete(r.state());
+}
+
+// CR 615.8: the protected player and creature share one prevention event.
+#[test]
+fn shadowbane_prevents_verdict_for_one_voted_player_and_their_creature() {
+    let mut s = board(3);
+    let spell = verdict(&mut s);
+    let shield = s.add_spell_to_hand_from_oracle(P1,"Shadowbane",true,"The next time a source of your choice would deal damage to you and/or creatures you control this turn, prevent that damage. If damage from a black source is prevented this way, you gain that much life.").id();
+    let bear = s.add_creature(P1, "Grizzly Bears", 2, 2).id();
+    let mut r = s.build();
+    r.cast(spell).commit();
+    r.act(GameAction::PassPriority).unwrap();
+    r.cast(shield).commit();
+    pass_until_prompt(&mut r);
+    assert!(
+        matches!(&r.state().waiting_for, WaitingFor::DamageSourceChoice {player:P1,options,..} if options.contains(&spell))
+    );
+    r.act(GameAction::ChooseDamageSource { source: spell })
+        .unwrap();
+    pass_until_prompt(&mut r);
+    vote(&mut r, P0, 1);
+    vote(&mut r, P1, 2);
+    let events = vote(&mut r, P2, 1);
+    assert_damage_dealt(&events, spell, TargetRef::Player(P2), 2, false);
+    assert_eq!(r.life(P1), 20);
+    assert_eq!(r.state().objects[&bear].zone, Zone::Battlefield);
+    assert_eq!(r.state().objects[&bear].damage_marked(Reader::Outside), 0);
+    assert_complete(r.state());
+}
+
+// CR 102.3: votes for a teammate count without damaging that team.
+#[test]
+fn verdict_with_only_friendly_votes_deals_no_damage() {
+    let mut s = GameScenario::new_with_format(
+        engine::types::format::FormatConfig::two_headed_giant(),
+        4,
+        42,
+    );
+    s.at_phase(Phase::PreCombatMain);
+    s.add_land_to_library_top(P0, "Island");
+    s.add_creature(P1, "Ancient Brontodon", 9, 9);
+    let (mut r, _) = start_verdict(s);
+    choose_first(&mut r, P0);
+    vote(&mut r, P0, 1);
+    vote(&mut r, P1, 0);
+    choose_first(&mut r, P2);
+    vote(&mut r, P2, 1);
+    let events = vote(&mut r, P3, 1);
+    assert_reveal(
+        &events,
+        &[
+            ("Player 1", 1),
+            ("Player 2", 3),
+            ("Player 3", 0),
+            ("Player 4", 0),
+        ],
+    );
+    assert_eq!(draws(&events), [P0]);
+    assert!(!events
+        .iter()
+        .any(|e| matches!(e, GameEvent::DamageDealt { .. })));
+    assert_complete(r.state());
+}
+
+// CR 800.4i: a departing voter's completed ballot stays in the tally.
+#[test]
+fn verdict_keeps_a_departed_voters_ballot() {
+    let (mut r, _) = start_verdict(board(4));
+    vote(&mut r, P0, 2);
+    vote(&mut r, P1, 2);
+    concede(&mut r, P1);
+    assert_eq!(legal(&r), [0, 3]);
+    vote(&mut r, P2, 0);
+    assert_eq!(draws(&vote(&mut r, P3, 0)), [P0, P0]);
+    assert_eq!(r.life(P2), 16);
+    assert_complete(r.state());
+}
+
+// CR 109.5: both "you" and "opponent" follow the spell's controller.
+#[test]
+fn commandeered_verdict_rewards_its_new_controller() {
+    let mut s = board(3);
+    let spell = verdict(&mut s);
+    let theft = s.add_spell_to_hand_from_oracle(P1,"Commandeer",true,"You may exile two blue cards from your hand rather than pay this spell's mana cost.\nGain control of target noncreature spell. You may choose new targets for it. (If that spell is an artifact, enchantment, or planeswalker, the permanent enters under your control.)").id();
+    let mut r = s.build();
+    r.cast(spell).commit();
+    r.act(GameAction::PassPriority).unwrap();
+    r.cast(theft)
+        .target_object(spell)
+        .decline_optional()
+        .resolve();
+    assert!(matches!(
+        r.state().waiting_for,
+        WaitingFor::VoteChoice { controller: P1, .. }
+    ));
+    // CR 800.4a: the control effect ends if the thief leaves during voting.
+    let mut returned = GameRunner::from_state(r.state().clone());
+    vote(&mut returned, P0, 2);
+    concede(&mut returned, P1);
+    assert!(matches!(
+        returned.state().waiting_for,
+        WaitingFor::VoteChoice { controller: P0, .. }
+    ));
+    assert_eq!(draws(&vote(&mut returned, P2, 0)), [P0]);
+    assert_eq!(returned.life(P2), 18);
+    assert_complete(returned.state());
+
+    vote(&mut r, P0, 1);
+    vote(&mut r, P1, 0);
+    assert_eq!(draws(&vote(&mut r, P2, 1)), [P1, P1]);
+    assert_eq!([P0, P1, P2].map(|p| r.life(p)), [18, 20, 20]);
+    assert_complete(r.state());
 }
 
 fn shared_board(format: FormatConfig) -> GameScenario {
