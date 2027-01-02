@@ -1634,6 +1634,13 @@ fn installs_triggers(modification: &ContinuousModification) -> bool {
     }
 }
 
+fn printed_trigger_grants(obj: &GameObject) -> impl Iterator<Item = &ContinuousModification> {
+    obj.base_static_definitions
+        .iter()
+        .flat_map(|def| &def.modifications)
+        .filter(|modification| installs_triggers(modification))
+}
+
 /// CR 613.1f + CR 613.7: whether `grant`, printed on `obj`, is the only effect that
 /// can give `obj` triggers, so they follow its printed ones.
 fn is_sole_trigger_grant(
@@ -1641,17 +1648,13 @@ fn is_sole_trigger_grant(
     obj: &GameObject,
     grant: &ContinuousModification,
 ) -> bool {
-    obj.base_static_definitions
-        .iter()
-        .flat_map(|def| &def.modifications)
-        .filter(|modification| installs_triggers(modification))
-        .eq([grant])
+    printed_trigger_grants(obj).eq([grant])
         && !state
             .objects
             .values()
             .filter(|other| other.id != obj.id)
             .flat_map(|other| saved_statics(other).map(move |def| (other, def)))
-            // CR 113.6: a static in a library or hand gives nothing.
+            // CR 113.6: off the battlefield, a static needs a zone exception to function.
             .filter(|(other, def)| {
                 other.zone == Zone::Battlefield || static_functions_in_zone(other, def)
             })
@@ -1681,9 +1684,12 @@ fn may_regain_counting_trigger(state: &GameState, source: &GameObject, index: us
                 modification
             {
                 let chosen = cards.references_chosen_card();
-                let fixed = chosen
+                // CR 613.1f: triggers from the source's own printed grant follow its printed
+                // ones; another effect can only push them further back.
+                let printed = chosen
                     && grantor.id == source.id
-                    && is_sole_trigger_grant(state, source, modification);
+                    && printed_trigger_grants(source).any(|own| own == modification);
+                let fixed = printed && is_sole_trigger_grant(state, source, modification);
                 state.objects.values().any(|card| {
                     // CR 607.2a + CR 607.2d: another linked creature can replace the choice.
                     let matches =
@@ -1701,14 +1707,16 @@ fn may_regain_counting_trigger(state: &GameState, source: &GameObject, index: us
                         return false;
                     }
                     let triggers = || card.trigger_definitions.iter_all().map(|e| &e.definition);
-                    if !fixed || !triggers().eq(card.base_trigger_definitions.iter()) {
+                    if !printed || !triggers().eq(card.base_trigger_definitions.iter()) {
                         return trigger_effects(card).any(reads);
                     }
+                    let slot = index - source.base_trigger_definitions.len();
                     triggers()
                         .filter(|t| !t.is_standalone_attack_exert_permission())
-                        .nth(index - source.base_trigger_definitions.len())
-                        .and_then(|t| t.execute.as_deref())
-                        .is_some_and(reads)
+                        .take(slot + 1)
+                        .enumerate()
+                        .filter(|(position, _)| !fixed || *position == slot)
+                        .any(|(_, t)| t.execute.as_deref().is_some_and(reads))
                 })
             } else {
                 false

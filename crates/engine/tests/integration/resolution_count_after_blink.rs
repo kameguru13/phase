@@ -1,7 +1,8 @@
 use engine::analysis::resource::loop_states_equal_modulo_resources;
 use engine::database::card_db::CardDatabase;
+use engine::game::combat::AttackTarget;
 use engine::game::effects::attach::attach_to;
-use engine::game::layers::flush_layers;
+use engine::game::layers::{flush_layers, mark_layers_full};
 use engine::game::restrictions::ability_resolution_key;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::game::scenario_db::GameScenarioDbExt;
@@ -1072,19 +1073,19 @@ fn choose_exiled(r: &mut GameRunner, koh: ObjectId, card: ObjectId, options: &[O
     settled(r);
 }
 
-fn blink_into_nissa(r: &mut GameRunner, spell: ObjectId, koh: ObjectId, nissa: ObjectId) {
+fn blink_and_choose(r: &mut GameRunner, spell: ObjectId, koh: ObjectId, card: ObjectId) {
     blink(r, spell, koh);
     assert!(matches!(
         r.state().waiting_for,
         WaitingFor::TriggerTargetSelection { player: P0, .. }
     ));
     r.act(GameAction::ChooseTarget {
-        target: Some(TargetRef::Object(nissa)),
+        target: Some(TargetRef::Object(card)),
     })
     .unwrap();
     r.pass_both_players();
-    assert_eq!(r.state().objects[&nissa].zone, Zone::Exile);
-    choose_exiled(r, koh, nissa, &[nissa]);
+    assert_eq!(r.state().objects[&card].zone, Zone::Exile);
+    choose_exiled(r, koh, card, &[card]);
 }
 
 // CR 113.6 + CR 604.1: neither a Sliver in the library nor the opponent's Koh grants this Koh a trigger.
@@ -1098,7 +1099,7 @@ fn a_hidden_nissa_grant_cannot_read_the_old_second_slot() {
     let again = cloudshift(&mut s);
     let dress = dress_down(&mut s);
     let (mut r, koh, key) = koh_borrows_landfall(s, spell);
-    blink_into_nissa(&mut r, again, koh, nissa);
+    blink_and_choose(&mut r, again, koh, nissa);
     assert_borrowed(&r, koh, 2, nissa, 0);
     r.cast(dress).resolve();
     r.advance_until_stack_empty();
@@ -1170,6 +1171,49 @@ fn koh_can_replace_a_noncounting_trigger_in_the_same_slot() {
     assert_shared_count_refused(shared_save(&r));
 }
 
+fn assert_thorncaster_in_slot_two(r: &GameRunner, koh: ObjectId, sliver: ObjectId) {
+    let description = |id, slot| {
+        let triggers = &r.state().objects[&id].trigger_definitions;
+        triggers.get(slot).unwrap().definition.description.clone()
+    };
+    assert_eq!(description(koh, 2), description(sliver, 0));
+}
+
+// CR 613.7: Thorncaster's older grant can only push Omnath's landfall back, past the old slot 2.
+#[test]
+fn a_sliver_attack_count_cannot_reach_a_later_borrowed_slot() {
+    let (mut s, spell) = board();
+    let db = CardDatabase::from_integration_fixture_cached().unwrap();
+    let sliver = s.add_real_card(P0, "Thorncaster Sliver", Zone::Battlefield, &db);
+    s.add_real_card(P0, "Maskwood Nexus", Zone::Battlefield, &db);
+    let koh = s.add_real_card(P0, "Koh, the Face Stealer", Zone::Battlefield, &db);
+    let omnath = s.add_real_card(P1, "Omnath, Locus of Creation", Zone::Battlefield, &db);
+    let mut r = s.build();
+    r.state_mut().all_creature_types = db.creature_type_vocabulary().to_vec();
+    mark_layers_full(r.state_mut());
+    flush_layers(r.state_mut());
+    r.advance_to_combat();
+    r.declare_attackers(&[(koh, AttackTarget::Player(P1))])
+        .unwrap();
+    r.act(GameAction::ChooseTarget {
+        target: Some(TargetRef::Player(P1)),
+    })
+    .unwrap();
+    assert_eq!(r.state().stack.back().unwrap().source_id, koh);
+    r.pass_both_players();
+    assert_eq!(r.life(P1), 19);
+    let key = AbilityResolutionKey::Indexed {
+        source: koh,
+        ability_index: 2,
+    };
+    assert_eq!(r.state().ability_resolutions_this_turn.get(&key), Some(&1));
+    blink_and_choose(&mut r, spell, koh, omnath);
+    assert_thorncaster_in_slot_two(&r, koh, sliver);
+    assert_borrowed(&r, koh, 4, omnath, 1);
+    let restored = load_legacy(shared_save(&r)).unwrap();
+    assert!(!restored.ability_resolutions_this_turn.contains_key(&key));
+}
+
 // CR 613.7: another Nexus would put Thorncaster's older grant before Nissa's trigger again.
 #[test]
 fn an_earlier_sliver_grant_can_move_nissas_landfall_back_to_slot_three() {
@@ -1191,21 +1235,8 @@ fn an_earlier_sliver_grant_can_move_nissas_landfall_back_to_slot_three() {
     s.add_real_card(P0, "Island", Zone::Library, &db);
     let mut r = s.build();
     r.state_mut().all_creature_types = db.creature_type_vocabulary().to_vec();
-    blink_into_nissa(&mut r, spell, koh, nissa);
-    assert_eq!(
-        r.state().objects[&koh]
-            .trigger_definitions
-            .get(2)
-            .unwrap()
-            .definition
-            .description,
-        r.state().objects[&sliver]
-            .trigger_definitions
-            .get(0)
-            .unwrap()
-            .definition
-            .description
-    );
+    blink_and_choose(&mut r, spell, koh, nissa);
+    assert_thorncaster_in_slot_two(&r, koh, sliver);
     assert_borrowed(&r, koh, 3, nissa, 0);
     nissa_landfall(&mut r, koh, 3);
     r.cast(remove).target_object(nexus).commit();
